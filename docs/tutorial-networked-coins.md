@@ -200,5 +200,5 @@ then assemble those boundaries into a playable loop.
 
 <div className="chapter-next">
   <p><strong>Continue into the complete game.</strong><br />Build Crystal Run's arena, round service, pickups, ready request, state, persistence, and bootstraps.</p>
-  <a href="./project-crystal-run">Build the Crystal Run core</a>
+  <a href="/flite-rbx/docs/project-crystal-run/">Build the Crystal Run core</a>
 </div>

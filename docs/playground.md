@@ -147,5 +147,5 @@ production extensions, and failure paths.
 
 <div className="chapter-next">
   <p><strong>Ready for the complete game boundary?</strong><br />Build Crystal Run's round loop, pickups, ready request, reactive state, and persistence.</p>
-  <a href="./project-crystal-run">Build the game core</a>
+  <a href="/flite-rbx/docs/project-crystal-run/">Build the game core</a>
 </div>
