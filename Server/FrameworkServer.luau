@@ -388,8 +388,6 @@ function FrameworkServer.start(services: any, domains: any, options: StartOption
 		end
 	end)
 
-	print("[Framework] All services started")
-
 	-- Return cleanup function for Framework shutdown
 	return function()
 		shuttingDown = true

@@ -1,0 +1,66 @@
+:root {
+  --ifm-color-primary: #b42318;
+  --ifm-color-primary-dark: #a22016;
+  --ifm-color-primary-darker: #991e14;
+  --ifm-color-primary-darkest: #7e1911;
+  --ifm-color-primary-light: #c6261a;
+  --ifm-color-primary-lighter: #cf281b;
+  --ifm-color-primary-lightest: #df3c30;
+  --ifm-font-family-base: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ifm-code-font-size: 92%;
+  --ifm-global-radius: 6px;
+  --flite-accent: #0284c7;
+}
+
+[data-theme="dark"] {
+  --ifm-color-primary: #fb8b82;
+  --ifm-color-primary-dark: #fa6a5f;
+  --ifm-color-primary-darker: #fa594d;
+  --ifm-color-primary-darkest: #f72b1b;
+  --ifm-color-primary-light: #fcaca5;
+  --ifm-background-color: #191717;
+  --ifm-background-surface-color: #241f1f;
+  --flite-accent: #38bdf8;
+}
+
+.navbar {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--ifm-color-emphasis-300) 75%, transparent);
+}
+
+.hero {
+  background: var(--ifm-background-color);
+  border-bottom: 4px solid var(--flite-accent);
+  color: var(--ifm-font-color-base);
+}
+
+.hero .container::before {
+  background: url("../../static/mark.png") center / cover no-repeat;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 6px;
+  content: "";
+  display: block;
+  height: 88px;
+  margin: 0 auto 16px;
+  width: 88px;
+}
+
+.card,
+.alert,
+.theme-code-block {
+  border-radius: 6px;
+}
+
+.theme-doc-sidebar-container {
+  border-right-color: var(--ifm-color-emphasis-200) !important;
+}
+
+code {
+  border-radius: 4px;
+}
+
+@media (max-width: 576px) {
+  .hero .container::before {
+    height: 72px;
+    width: 72px;
+  }
+}

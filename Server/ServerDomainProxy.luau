@@ -80,6 +80,7 @@ function ServerDomainProxy.new(domainDef: any, getServiceFn: (string) -> any, ge
 	for methodName, data in domainDef._exposedMethods do
 		proxy._exposedMethods[methodName] = data.config
 	end
+	proxy._cleanupCallbacks = domainDef._cleanupCallbacks
 	
 	return proxy
 end

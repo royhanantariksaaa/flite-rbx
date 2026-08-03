@@ -14,7 +14,7 @@
 ]=]
 
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
-local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
+local CodecPlan = require(script.Parent.Parent.Shared.CodecPlan)
 
 local ClientSignalProxy = {}
 ClientSignalProxy.__index = ClientSignalProxy
@@ -55,7 +55,8 @@ end
 function ClientSignalProxy:fireServer(...)
 	local args = table.pack(...)
 	if self._schemas then
-		local buf, inst_array = BufferCodec.serialize(self._schemas, table.unpack(args, 1, args.n))
+		local serializer = CodecPlan.getSerializer(self._schemas)
+		local buf, inst_array = serializer(table.unpack(args, 1, args.n))
 		self._signalEvent:FireServer(self._serviceName, self._signalName, buf, inst_array)
 	else
 		self._signalEvent:FireServer(self._serviceName, self._signalName, table.unpack(args, 1, args.n))

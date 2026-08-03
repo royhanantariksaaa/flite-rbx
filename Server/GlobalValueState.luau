@@ -20,6 +20,7 @@ local MessagingService = game:GetService("MessagingService")
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
 local Promise = require(game:GetService("ReplicatedStorage").Libraries.Promise)
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
+local StateObserver = require(script.Parent.StateObserver)
 
 local GlobalValueState = {}
 GlobalValueState.__index = GlobalValueState
@@ -163,11 +164,7 @@ end
 	@return () -> ()
 ]=]
 function GlobalValueState:observe(callback: (any, any) -> ())
-	task.defer(callback, self._value, nil)
-	local connection = self._localSignal:connect(callback)
-	return function()
-		connection:disconnect()
-	end
+	return StateObserver.connect(self._localSignal, self._value, callback)
 end
 
 --[=[

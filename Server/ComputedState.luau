@@ -23,6 +23,9 @@
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
 
+local NIL_VALUE = newproxy(false)
+local NIL_KEY = newproxy(false)
+
 local ComputedState = {}
 ComputedState.__index = ComputedState
 
@@ -51,6 +54,9 @@ function ComputedState.new(
 	self._dependencies = dependencies
 	self._computeFn = computeFn
 	self._replicateToClients = options ~= nil and options.replicate == true
+	self._hasComputation = false
+	self._computed = nil
+	self._valueCache = setmetatable({}, { __mode = "k" })
 
 	self._connections = {}
 
@@ -59,20 +65,17 @@ function ComputedState.new(
 		self._default = self:_resolveGenerator(nil)
 	end
 	
-	-- Observe dependencies to trigger recalculations
-	-- A naive approach: when ANY dependency changes, we fire nil (global rebuild)
+	local function dependencyChanged(_: any, _: any, changedKey: any)
+		self:_recalculate(changedKey)
+	end
+
+	-- Observe dependencies to trigger recalculations.
 	for _, dep in dependencies do
 		if type(dep.observe) == "function" then
 			if dep._localSignal then
-				table.insert(self._connections, dep._localSignal:connect(function(value, oldValue, changedKey)
-					-- Trigger computed recalculation for the specific key, or globally if nil
-					self:_recalculate(changedKey)
-				end))
+				table.insert(self._connections, dep._localSignal:connect(dependencyChanged))
 			elseif dep._dispatcher then
-				table.insert(self._connections, dep._dispatcher:connect(function(value, oldValue, changedKey)
-					-- Trigger computed recalculation for the specific key, or globally if nil
-					self:_recalculate(changedKey)
-				end))
+				table.insert(self._connections, dep._dispatcher:connect(dependencyChanged))
 			end
 		end
 	end
@@ -80,19 +83,55 @@ function ComputedState.new(
 	return self
 end
 
---[=[ Internal wrapper to fetch scalar values or contextual map values ]=]
-function ComputedState:_resolveGenerator(key: any)
-	local result = self._computeFn(table.unpack(self._dependencies))
-	if type(result) == "function" then
-		return result(key)
+function ComputedState:_refreshComputation()
+	self._computed = self._computeFn(table.unpack(self._dependencies))
+	self._hasComputation = true
+	table.clear(self._valueCache)
+end
+
+local function decodeCached(value: any): any
+	return if value == NIL_VALUE then nil else value
+end
+
+function ComputedState:_peekCached(key: any): (boolean, any)
+	if not self._hasComputation then
+		return false, nil
 	end
-	return result
+	if type(self._computed) ~= "function" then
+		return true, self._computed
+	end
+
+	local cacheKey = if key == nil then NIL_KEY else key
+	local cached = self._valueCache[cacheKey]
+	return cached ~= nil, decodeCached(cached)
+end
+
+--[=[ Resolves and caches scalar values or contextual map values. ]=]
+function ComputedState:_resolveGenerator(key: any)
+	if not self._hasComputation then
+		self:_refreshComputation()
+	end
+
+	local computed = self._computed
+	if type(computed) ~= "function" then
+		return computed
+	end
+
+	local cacheKey = if key == nil then NIL_KEY else key
+	local cached = self._valueCache[cacheKey]
+	if cached ~= nil then
+		return decodeCached(cached)
+	end
+
+	local value = computed(key)
+	self._valueCache[cacheKey] = if value == nil then NIL_VALUE else value
+	return value
 end
 
 --[=[ Force recalculation and fire update signals ]=]
 function ComputedState:_recalculate(changedKey: any)
-	-- Ideally, this caches previous values per key and only fires if changed, 
-	-- but for simplicity, we instantly tell subscribers a dependency shifted.
+	local _, oldValue = self:_peekCached(changedKey)
+	self:_refreshComputation()
 	local current = self:_resolveGenerator(changedKey)
 	if self._dispatcher then
 		if typeof(changedKey) == "Instance" and changedKey:IsA("Player") then
@@ -101,7 +140,7 @@ function ComputedState:_recalculate(changedKey: any)
 			self._dispatcher:fireAllClients(current)
 		end
 	end
-	self._localSignal:fire(current, nil, changedKey)
+	self._localSignal:fire(current, oldValue, changedKey)
 end
 
 --[=[ Get the current computed value for a key (or nil if global scalar) ]=]
@@ -111,12 +150,12 @@ end
 
 --[=[ Observe computed changes for a specific key (or global scalar) ]=]
 function ComputedState:observe(key: any?, callback: (any, any) -> ())
-	task.defer(callback, self:get(key), nil)
-
 	local lastValue = self:get(key)
-	local connection = self._localSignal:connect(function(_ : any, _ : any, changedKey: any)
+	task.defer(callback, lastValue, nil)
+
+	local connection = self._localSignal:connect(function(changedValue: any, _ : any, changedKey: any)
 		if changedKey == nil or changedKey == key then
-			local currentValue = self:get(key)
+			local currentValue = if changedKey == key then changedValue else self:get(key)
 			if currentValue ~= lastValue then
 				local prev = lastValue
 				lastValue = currentValue
@@ -142,6 +181,9 @@ function ComputedState:destroy()
 		self._dispatcher:destroy()
 		self._dispatcher = nil
 	end
+	table.clear(self._valueCache)
+	self._computed = nil
+	self._hasComputation = false
 	self._localSignal:destroy()
 end
 

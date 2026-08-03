@@ -14,6 +14,19 @@ local HookRegistration = {}
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Tween = require(ReplicatedStorage.Libraries.Tween)
+local FrameScheduler = require(script.Parent.FrameScheduler)
+
+local NIL_CACHE_KEY = {}
+local NAN_CACHE_KEY = {}
+local CACHE_ENTRY_KEY = {}
+
+local function dependenciesEqual(a: {any}, b: {any}): boolean
+	if #a ~= #b then return false end
+	for i = 1, #a do
+		if a[i] ~= b[i] then return false end
+	end
+	return true
+end
 
 local function trackCharacters(rp: any, players: {Player})
 	local tracked = {}
@@ -48,6 +61,13 @@ end
 	@param addCleanup Stores a cleanup callback on the owning builder.
 ]=]
 function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
+	local onceKeys = {}
+	if type(scope.AddCleanup) ~= "function" then
+		function scope:AddCleanup(fn: () -> ())
+			addCleanup(fn)
+		end
+	end
+
 	-- === UNIVERSAL HOOKS ===
 	function scope:useTimeout(fn: () -> (), delayMs: number)
 		local connection = task.delay(delayMs / 1000, fn)
@@ -81,17 +101,14 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	end
 
 	function scope:useDebounce(fn: (...any) -> (), delayMs: number)
-		local lastCall = 0
 		local pending = nil
 		addCleanup(function()
 			if pending then task.cancel(pending) end
 		end)
 		return function(...)
-			local now = os.clock() * 1000
 			local args = table.pack(...)
 			if pending then task.cancel(pending) end
 			pending = task.delay(delayMs / 1000, function()
-				lastCall = os.clock() * 1000
 				pending = nil
 				fn(table.unpack(args))
 			end)
@@ -116,14 +133,9 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useMemo(fn: () -> any, dependencies: {any})
 		local value = nil
 		local lastDeps = nil
-		local function depsEqual(a, b)
-			if #a ~= #b then return false end
-			for i = 1, #a do if a[i] ~= b[i] then return false end end
-			return true
-		end
 		return function()
 			local currentDeps = dependencies
-			if not lastDeps or not depsEqual(lastDeps, currentDeps) then
+			if not lastDeps or not dependenciesEqual(lastDeps, currentDeps) then
 				lastDeps = table.clone(currentDeps)
 				value = fn()
 			end
@@ -134,14 +146,9 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useEffect(fn: () -> (() -> ())?, dependencies: {any})
 		local cleanupFn = nil
 		local lastDeps = nil
-		local function depsEqual(a, b)
-			if #a ~= #b then return false end
-			for i = 1, #a do if a[i] ~= b[i] then return false end end
-			return true
-		end
 		local function run()
 			local currentDeps = dependencies
-			if not lastDeps or not depsEqual(lastDeps, currentDeps) then
+			if not lastDeps or not dependenciesEqual(lastDeps, currentDeps) then
 				if cleanupFn then cleanupFn() end
 				lastDeps = table.clone(currentDeps)
 				cleanupFn = fn()
@@ -189,12 +196,12 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		local vel = 0
 		local current = initialValue
 		local goal = initialValue
-		local conn = game:GetService("RunService").Heartbeat:Connect(function(dt)
+		local job = FrameScheduler.register(function(dt)
 			local force = st * (goal - current)
 			vel = (vel + force * dt) * math.clamp(1 - dmp * dt, 0, 1)
 			current = current + vel * dt
 		end)
-		addCleanup(function() conn:Disconnect() end)
+		addCleanup(function() job:Disconnect() end)
 		return {
 			set = function(v) goal = v end,
 			get = function() return current end,
@@ -204,33 +211,55 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 
 	function scope:useCache(ttlMs: number, resolver: (...any) -> any)
 		local cache = {}
+		addCleanup(function()
+			table.clear(cache)
+		end)
+
 		return function(...)
-			local key = table.concat({...}, "\0")
-			local entry = cache[key]
+			local node = cache
+			local args = table.pack(...)
+			for index = 1, args.n do
+				local argument = args[index]
+				local key = argument
+				if argument == nil then
+					key = NIL_CACHE_KEY
+				elseif type(argument) == "number" and argument ~= argument then
+					key = NAN_CACHE_KEY
+				end
+
+				local child = node[key]
+				if not child then
+					child = {}
+					node[key] = child
+				end
+				node = child
+			end
+
+			local entry = node[CACHE_ENTRY_KEY]
 			if entry and os.clock() * 1000 - entry.time < ttlMs then
 				return entry.value
 			end
 			local value = resolver(...)
-			cache[key] = { value = value, time = os.clock() * 1000 }
+			node[CACHE_ENTRY_KEY] = { value = value, time = os.clock() * 1000 }
 			return value
 		end
 	end
 
 	function scope:useOnce(key: string, fn: () -> ())
-		local ran = false
 		return function()
-			if not ran then
-				ran = true
-				fn()
-			end
+			if onceKeys[key] then return end
+			onceKeys[key] = true
+			fn()
 		end
 	end
 
-	function scope:usePrevious(value: any)
-		local ref = self:useRef(nil)
-		local prev = ref.current
-		ref.current = value
-		return prev
+	function scope:usePrevious(initialValue: any)
+		local previous = initialValue
+		return function(nextValue: any)
+			local value = previous
+			previous = nextValue
+			return value
+		end
 	end
 
 	-- === WORLD QUERY HOOKS ===
@@ -317,9 +346,9 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useTouched(target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?)
 		local rp = params or OverlapParams.new()
 		rp.RespectCanCollide = false
-		local enterCallbacks = {}
-		local exitCallbacks = {}
+		local callbacks = {}
 		local lastHits = {}
+		local currentHits = {}
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
@@ -339,48 +368,40 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 
 		local detectionRadius = radius or 0.5
 
-		local conn = game:GetService("RunService").Heartbeat:Connect(function()
+		local job = FrameScheduler.register(function()
 			local cf = getCFrame()
 			local parts = workspace:GetPartBoundsInRadius(cf.Position, detectionRadius, rp)
-			if #parts > 0 then
-				-- print(`[useTouched] Found {#parts} parts within {detectionRadius} studs`)
-			end
-			local current = {}
+			table.clear(currentHits)
 
 			for _, part in parts do
-				current[part] = true
+				currentHits[part] = true
 				if not lastHits[part] then
-					-- print(`[useTouched] Part entered: {part.Name}, {target}`)
-					for _, cb in enterCallbacks do
+					for _, cb in callbacks do
 						task.spawn(cb, part, true)
 					end
 				end
 			end
 
 			for part in lastHits do
-				if not current[part] then
-					-- print(`[useTouched] Part exited: {part.Name}`)
-					for _, cb in exitCallbacks do
+				if not currentHits[part] then
+					for _, cb in callbacks do
 						task.spawn(cb, part, false)
 					end
 				end
 			end
 
-			lastHits = current
+			lastHits, currentHits = currentHits, lastHits
 		end)
 
-		addCleanup(function() conn:Disconnect() end)
+		addCleanup(function() job:Disconnect() end)
 
 		return {
 			Connect = function(_, callback: (otherPart: Instance, isEntering: boolean) -> ())
-				table.insert(enterCallbacks, callback)
-				table.insert(exitCallbacks, callback)
+				table.insert(callbacks, callback)
 				return {
 					Disconnect = function()
-						local idx = table.find(enterCallbacks, callback)
-						if idx then table.remove(enterCallbacks, idx) end
-						idx = table.find(exitCallbacks, callback)
-						if idx then table.remove(exitCallbacks, idx) end
+						local idx = table.find(callbacks, callback)
+						if idx then table.remove(callbacks, idx) end
 					end
 				}
 			end,
@@ -393,8 +414,7 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 				return connection
 			end,
 			DisconnectAll = function()
-				table.clear(enterCallbacks)
-				table.clear(exitCallbacks)
+				table.clear(callbacks)
 			end
 		}
 	end

@@ -441,8 +441,6 @@ function FrameworkClient.start(controllers: any, options: StartOptions?)
 		finishControllerLifecycle()
 	end
 
-	print("[Framework] All controllers started")
-
 	return function()
 		shuttingDown = true
 

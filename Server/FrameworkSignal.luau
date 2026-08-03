@@ -5,8 +5,8 @@
 	@within Flite
 
 	FrameworkSignal
-	Unified signal for both serverâ†”client (network) and serverâ†”server (local) events.
-	This is the base class that PlayerState inherits from.
+	Unified signal for both server-to-client (network) and server-to-server (local) events.
+	State types compose its dispatch surface through StateSignalFacade.
 
 	Architecture:
 		All FrameworkSignal instances share a single global RemoteEvent (SignalEvent).

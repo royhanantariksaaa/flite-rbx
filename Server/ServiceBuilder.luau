@@ -100,11 +100,13 @@ function ServiceBuilder.build(
 		useMiddleware = true,
 		expose = true,
 		useDependency = true,
+		useRateLimit = true,
+		useTransaction = true,
 	}
 
 	local function validateFieldName(nameStr: string)
-		if RESERVED_KEYS[nameStr] then
-			error(`[Framework] Cannot use reserved key '{nameStr}' for state or signal.`)
+		if RESERVED_KEYS[nameStr] or BUILDER_API_KEYS[nameStr] or context[nameStr] ~= nil then
+			error(`[Framework] Cannot use reserved or existing key '{nameStr}' for state or signal.`)
 		end
 		if context._states[nameStr] or context._signals[nameStr] then
 			error(`[Framework] Namespace collision: '{nameStr}' is already defined in this service.`)
@@ -127,6 +129,11 @@ function ServiceBuilder.build(
 	HookRegistration.bind(context, function(fn)
 		table.insert(context._cleanupCallbacks, fn)
 	end)
+	for key, value in context do
+		if type(value) == "function" then
+			BUILDER_API_KEYS[key] = true
+		end
+	end
 
 --[=[
 	Registers middleware that can approve or reject exposed method calls.
@@ -141,14 +148,37 @@ function ServiceBuilder.build(
 		@param nameOrTable Method name or method-name list.
 		@param config Optional exposure config.
 	]=]
-	function context:expose(nameOrTable: string | { string }, config: any?)
-		local conf = config or {}
+	function context:expose(nameOrTable: string | { string }, configOrFn: any?, fn: any?)
+		local conf = configOrFn or {}
+		local callback = fn
+		if type(configOrFn) == "function" then
+			conf = {}
+			callback = configOrFn
+		end
+		local function assertExposable(methodName: string)
+			if RESERVED_KEYS[methodName] or BUILDER_API_KEYS[methodName] then
+				error(`[Framework] Cannot expose reserved builder method "{methodName}".`)
+			end
+		end
+
 		if type(nameOrTable) == "table" then
+			if callback ~= nil then
+				error("[Framework] expose(methodNames, config) cannot share one callback across multiple names.")
+			end
 			for _, methodName in nameOrTable do
+				assertExposable(methodName)
 				self._exposedMethods[methodName] = conf
 			end
 		else
-			self._exposedMethods[nameOrTable :: string] = conf
+			local methodName = nameOrTable :: string
+			assertExposable(methodName)
+			if callback ~= nil then
+				if type(callback) ~= "function" then
+					error(`[Framework] Exposed method "{methodName}" callback must be a function.`)
+				end
+				self[methodName] = callback
+			end
+			self._exposedMethods[methodName] = conf
 		end
 	end
 
@@ -181,12 +211,28 @@ function ServiceBuilder.build(
 		local calls = {}
 		return function(player: Player): boolean
 			local now = os.clock() * 1000
-			calls[player.UserId] = calls[player.UserId] or {}
-			table.clear(calls[player.UserId]:filter(function(t) return now - t < windowMs end))
-			if #calls[player.UserId] >= limit then
+			local history = calls[player.UserId]
+			if not history then
+				history = {}
+				calls[player.UserId] = history
+			end
+
+			local writeIndex = 1
+			for readIndex = 1, #history do
+				local timestamp = history[readIndex]
+				if now - timestamp < windowMs then
+					history[writeIndex] = timestamp
+					writeIndex += 1
+				end
+			end
+			for index = #history, writeIndex, -1 do
+				history[index] = nil
+			end
+
+			if #history >= limit then
 				return false
 			end
-			table.insert(calls[player.UserId], now)
+			history[#history + 1] = now
 			return true
 		end
 	end

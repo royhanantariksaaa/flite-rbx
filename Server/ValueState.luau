@@ -5,7 +5,7 @@
 	@within Flite
 
 	ValueState
-	Global reactive state (scalar). Extends FrameworkSignal with value storage.
+	Global reactive state (scalar) that composes FrameworkSignal dispatch with value storage.
 	Replaces the old approach where `useSharedState` reused `PlayerState`.
 
 	Server API:
@@ -16,6 +16,8 @@
 ]=]
 
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
+local StateObserver = require(script.Parent.StateObserver)
+local StateSignalFacade = require(script.Parent.StateSignalFacade)
 
 local ValueState = {}
 ValueState.__index = ValueState
@@ -56,19 +58,14 @@ end
 
 --[=[ Like connect(), but fires immediately with the current value. ]=]
 function ValueState:observe(callback: (any, any) -> ())
-	task.defer(callback, self._value, nil)
-	-- Subscribe to internal local signal
-	local connection = self._dispatcher:connect(function(value, oldValue)
-		callback(value, oldValue)
-	end)
-	return function()
-		connection:disconnect()
-	end
+	return StateObserver.connect(self._dispatcher, self._value, callback)
 end
 
 --[=[ Destroy the ValueState. ]=]
 function ValueState:destroy()
 	self._dispatcher:destroy()
 end
+
+StateSignalFacade.Compose(ValueState)
 
 return ValueState
