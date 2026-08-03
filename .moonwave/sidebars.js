@@ -29,7 +29,7 @@ module.exports = {
     {
       type: "category",
       label: "Production",
-      items: ["integrations", "performance"],
+      items: ["testing-and-debugging", "integrations", "performance"],
     },
     {
       type: "category",
