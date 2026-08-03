@@ -4,6 +4,11 @@ sidebar_position: 9
 
 # Hooks and Lifecycle
 
+<div className="lesson-header">
+  <p className="lesson-kicker"><span className="streamline-icon streamline-icon--check" aria-hidden="true"></span> Production / Lifecycle</p>
+  <p className="lesson-summary">Order registration, initialization, live work, and teardown so every composed hook has one framework owner.</p>
+</div>
+
 ## Startup sequence
 
 1. Configure startup options.
@@ -28,17 +33,23 @@ Configure `manifestOnly` before creating services.
 
 | Area | Examples |
 |---|---|
-| Timing | `useDelay`, `useInterval`, heartbeat and render scheduling. |
+| Timing | `useTimeout`, `useInterval`, heartbeat and render scheduling. |
 | State | `useOnce`, `useMemo`, `usePrevious`. |
 | World | Players, local character, tagged Instances, waitable events. |
 | Input | Keyboard and gamepad bindings. |
-| Cleanup | `AddCleanup` for callbacks and destroyable resources. |
+| Cleanup | `AddCleanup` for release callbacks. |
 
-`useOnce` caches through an identity-safe argument trie. Dependency comparisons
-distinguish object identity from structurally similar tables.
+`useOnce` records string keys for the owner's lifetime. Memo/effect dependency
+comparisons use value equality for primitives and object identity for tables.
 
 ## Stop behavior
 
-Stop is idempotent. It disconnects shared schedulers, invokes object stop
-callbacks, releases state, destroys domain proxies, and clears framework-owned
-registries so a stale handle cannot continue receiving work.
+Stop is idempotent. It disconnects transport listeners, invokes object stop
+callbacks, releases registered cleanup, destroys state resources, and resets
+startup options.
+
+## In Crystal Run
+
+The [complete game loop](./project-crystal-run) registers state and networking
+during setup, starts its round task in `onStart`, and uses `onStop` plus owned
+tag observers to end world work without leaving active pickups.

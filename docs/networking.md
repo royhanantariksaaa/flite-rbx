@@ -4,6 +4,11 @@ sidebar_position: 6
 
 # Networking and Contracts
 
+<div className="lesson-header">
+  <p className="lesson-kicker"><span className="streamline-icon streamline-icon--code" aria-hidden="true"></span> Networking / Request boundary</p>
+  <p className="lesson-summary">Validate arguments, permissions, rate limits, middleware, cancellation, progress, and return values around one exposed server method.</p>
+</div>
+
 ## Expose a method
 
 ```lua
@@ -13,7 +18,7 @@ self:expose("buy", {
     rateLimit = { limit = 5, window = 1000 },
     allow = Flite.perm.allowAll(),
 }, function(service, player, itemId, amount, ctx)
-    return purchase(player, itemId, amount), nil
+    return purchase(player, itemId, amount)
 end)
 ```
 
@@ -65,3 +70,9 @@ token:cancel("screen closed")
 ```
 
 Cancel tokens notify listeners once and retain the first cancellation reason.
+
+## In Crystal Run
+
+The [complete game loop](./project-crystal-run) exposes only `setReady`. Its
+boolean contract, explicit permission, sliding-window limit, and phase rule
+show which checks belong to transport policy and which belong to gameplay.

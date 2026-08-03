@@ -6,9 +6,20 @@ description: Create a validated Flite service, call it from a controller, and ke
 
 # Tutorial: Build a Networked Coin Service
 
-This tutorial creates per-player coin state on the server, exposes one
-validated remote method, and calls it from a client controller. The client
-receives a Promise result but never writes the authoritative state.
+<div className="lesson-header">
+  <p className="lesson-kicker"><span className="streamline-icon streamline-icon--code" aria-hidden="true"></span> Focused tutorial / Chapter 3</p>
+  <p className="lesson-summary">Create per-player state on the server, expose one validated method, and call it from a controller while the client remains unable to write the authoritative total.</p>
+  <div className="lesson-progress" aria-label="Learn Flite progress: 60 percent"><span className="lesson-progress__fill lesson-progress__fill--60"></span></div>
+</div>
+
+<div className="lesson-goals">
+  <strong>What this boundary proves</strong>
+  <ul>
+    <li>Contracts and gameplay rules reject bad requests before state changes.</li>
+    <li>Services own authoritative state while controllers consume Promise results.</li>
+    <li>The same request path scales into Crystal Run's ready, round, and persistence systems.</li>
+  </ul>
+</div>
 
 <figure className="tutorial-demo">
   <img className="tutorial-demo__motion" src="/flite-rbx/tutorials/flite-networked-coins.gif" alt="Flite client and server coin request running in Roblox Studio" />
@@ -184,4 +195,10 @@ tree. `Promise` is required for client remote calls, and Weave requires
 ## Next steps
 
 Continue with [Services](./services), [Networking and Contracts](./networking),
-[Reactive State](./state), and [Hooks and Lifecycle](./hooks-and-lifecycle).
+[Reactive State](./state), and [Hooks and Lifecycle](./hooks-and-lifecycle),
+then assemble those boundaries into a playable loop.
+
+<div className="chapter-next">
+  <p><strong>Continue into the complete game.</strong><br />Build Crystal Run's arena, round service, pickups, ready request, state, persistence, and bootstraps.</p>
+  <a href="./project-crystal-run">Build the Crystal Run core</a>
+</div>

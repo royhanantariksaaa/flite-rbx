@@ -1,0 +1,94 @@
+---
+title: Flite Handbook
+description: Learn typed Roblox game architecture through guided chapters, request tracing, and API reference.
+hide_table_of_contents: true
+---
+
+<main className="handbook-home handbook-home--flite">
+  <header className="handbook-hero">
+    <div className="handbook-hero__copy">
+      <p className="handbook-kicker"><span className="streamline-icon streamline-icon--identity" aria-hidden="true"></span> The Flite Living Handbook</p>
+      <h1>Flite</h1>
+      <p className="handbook-deck">Typed game architecture with server authority you can trace end to end.</p>
+      <p className="handbook-intro">Learn how services, controllers, contracts, state, and lifecycle hooks cooperate across the Roblox client-server boundary.</p>
+      <div className="handbook-actions">
+        <a className="button button--primary" href="/flite-rbx/docs/intro/"><span className="streamline-icon streamline-icon--book" aria-hidden="true"></span> Start chapter one</a>
+        <a className="button button--secondary" href="/flite-rbx/playground/"><span className="streamline-icon streamline-icon--play" aria-hidden="true"></span> Trace a request</a>
+      </div>
+    </div>
+
+    <figure className="handbook-proof">
+      <img className="tutorial-demo__motion" src="/flite-rbx/tutorials/flite-networked-coins.gif" alt="A Flite coin request crossing the client-server boundary in Roblox Studio" />
+      <img className="tutorial-demo__still" src="/flite-rbx/tutorials/flite-networked-coins.png" alt="Completed Flite networked coin service tutorial" />
+      <figcaption><span>Studio proof 01</span> A validated proxy call crossing the network while state remains authoritative.</figcaption>
+    </figure>
+  </header>
+
+  <section className="handbook-project-band">
+    <div><p className="handbook-kicker"><span className="streamline-icon streamline-icon--code" aria-hidden="true"></span> Complete game track</p><h2>Build Crystal Run from the server outward.</h2><p>Create the arena, authoritative round loop, validated ready flow, replicated score model, persistence, and multiplayer acceptance pass.</p></div>
+    <a className="button" href="/flite-rbx/docs/project-crystal-run/">Open layer 1 of 4</a>
+  </section>
+
+  <section className="handbook-section handbook-section--route">
+    <div className="handbook-section__heading">
+      <p className="handbook-kicker">Guided route</p>
+      <h2>From startup graph to authoritative request</h2>
+      <p>Follow one game feature across registration, transport, validation, and state.</p>
+    </div>
+
+    <div className="chapter-route">
+      <a className="chapter-route__item" href="/flite-rbx/docs/intro/">
+        <span className="chapter-route__number">01</span>
+        <span><strong>Map the architecture</strong><small>Place services, controllers, domains, and shared infrastructure.</small></span>
+        <span className="chapter-route__action">Read</span>
+      </a>
+      <a className="chapter-route__item" href="/flite-rbx/docs/getting-started/">
+        <span className="chapter-route__number">02</span>
+        <span><strong>Start both runtimes</strong><small>Load modules, register a service, and call its client proxy.</small></span>
+        <span className="chapter-route__action">Build</span>
+      </a>
+      <a className="chapter-route__item" href="/flite-rbx/docs/tutorial-networked-coins/">
+        <span className="chapter-route__number">03</span>
+        <span><strong>Build a coin service</strong><small>Protect state behind a validated server method.</small></span>
+        <span className="chapter-route__action">Tutorial</span>
+      </a>
+      <a className="chapter-route__item" href="/flite-rbx/docs/playground/">
+        <span className="chapter-route__number">04</span>
+        <span><strong>Challenge the boundary</strong><small>Trigger contract, policy, rule, and rate-limit outcomes.</small></span>
+        <span className="chapter-route__action">Practice</span>
+      </a>
+    </div>
+  </section>
+
+  <section className="handbook-section handbook-section--model">
+    <div className="handbook-section__heading">
+      <p className="handbook-kicker">Mental model</p>
+      <h2>Every request passes visible gates</h2>
+    </div>
+    <div className="concept-flow concept-flow--flite" aria-label="Flite request pipeline">
+      <div className="concept-flow__node"><span>Client</span><strong>service:addCoins(10)</strong></div>
+      <span className="concept-flow__connector">proxy</span>
+      <div className="concept-flow__stack"><span>Contract</span><span>Permission</span><span>Rate limit</span></div>
+      <span className="concept-flow__connector">allows</span>
+      <div className="concept-flow__node"><span>Server</span><strong>handler + state</strong></div>
+    </div>
+    <p className="handbook-model-note">Rejected work stops at its gate. Accepted work changes server-owned state and resolves a checked result.</p>
+  </section>
+
+  <section className="handbook-section handbook-section--modes">
+    <div className="handbook-section__heading">
+      <p className="handbook-kicker">Choose a thread</p>
+      <h2>Architecture, transport, or state</h2>
+    </div>
+    <div className="handbook-modes">
+      <a href="/flite-rbx/docs/services/"><span>Architecture guide</span><strong>Services and ownership</strong><small>Dependencies, setup hooks, startup, and teardown.</small></a>
+      <a href="/flite-rbx/docs/networking/"><span>Boundary guide</span><strong>Networking and contracts</strong><small>Validation, permissions, cancellation, and request context.</small></a>
+      <a href="/flite-rbx/docs/api-overview/"><span>Reference</span><strong>Open the API map</strong><small>Navigate Flite, Service, Controller, and State.</small></a>
+    </div>
+  </section>
+
+  <section className="handbook-reference-band">
+    <div><p className="handbook-kicker">Tracing a specific surface?</p><h2>Jump directly from architecture to signature.</h2></div>
+    <a className="button button--secondary" href="/flite-rbx/api/Flite/">Browse Flite API</a>
+  </section>
+</main>

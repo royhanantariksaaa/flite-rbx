@@ -6,13 +6,25 @@ description: Send Flite service calls through contracts, permissions, rate limit
 
 # Flite Playground
 
-Send editable client proxy calls through the same conceptual gates a production
-Flite request crosses. Successful calls update server-owned coin state;
-rejected calls stop at the exact boundary that refused them.
+<div className="lesson-header">
+  <p className="lesson-kicker"><span className="streamline-icon streamline-icon--play" aria-hidden="true"></span> Practice lab / Chapter 4</p>
+  <p className="lesson-summary">Send editable client proxy calls through contract, policy, rate-limit, gameplay, state, and Promise stages, with rejected calls stopping at the responsible boundary.</p>
+  <div className="lesson-progress" aria-label="Learn Flite progress: 80 percent"><span className="lesson-progress__fill lesson-progress__fill--80"></span></div>
+</div>
+
+<div className="lesson-goals">
+  <strong>Use the lab to answer</strong>
+  <ul>
+    <li>Which gate should reject each kind of invalid request?</li>
+    <li>When can authoritative state change, and who is allowed to write it?</li>
+    <li>How should Crystal Run divide transport, gameplay, state, and client feedback?</li>
+  </ul>
+</div>
 
 <div className="playground-actions">
   <a className="button button--primary" href="/flite-rbx/playground/" target="_blank" rel="noreferrer">Open full screen</a>
   <a className="button button--secondary" href="/flite-rbx/docs/tutorial-networked-coins/">Build it in Studio</a>
+  <a className="button button--secondary" href="/flite-rbx/docs/project-crystal-run/">Continue to Crystal Run</a>
 </div>
 
 <div className="playground-frame">
@@ -52,3 +64,8 @@ recorded [Networked Coin Service tutorial](./tutorial-networked-coins).
 Continue with [Getting Started](./getting-started), then study
 [Services](./services), [Networking and Contracts](./networking),
 [Reactive State](./state), and the [API overview](./api-overview).
+
+<div className="chapter-next">
+  <p><strong>Ready for the complete game boundary?</strong><br />Build Crystal Run's round loop, pickups, ready request, reactive state, and persistence.</p>
+  <a href="./project-crystal-run">Build the game core</a>
+</div>

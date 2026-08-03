@@ -4,6 +4,11 @@ sidebar_position: 11
 
 # Integrations
 
+<div className="lesson-header">
+  <p className="lesson-kicker"><span className="streamline-icon streamline-icon--code" aria-hidden="true"></span> Production / Library stack</p>
+  <p className="lesson-summary">Keep Flite responsible for authority and lifecycle while Echo, Weave, and WeaveKit handle local fan-out, reactive rendering, and component composition.</p>
+</div>
+
 ## Echo
 
 Flite uses Echo for local framework signals and state observers. Network signal
@@ -15,22 +20,13 @@ Mount UI from a controller and tie remote state observation to the UI scope:
 
 ```lua
 return Flite.createController("HudController", function(self)
+    local stats = self:useService("StatsService")
+
     self:onStart(function()
-        local stats = Flite.getService("StatsService")
-
         local cleanup = Weave.mount(playerGui, function(scope)
-            local score = scope:Value(stats.Score:get())
-            local connection = stats.Score:observe(function(value)
-                score:Set(value)
-            end)
-
-            scope:OnDestroy(function()
-                connection:disconnect()
-            end)
-
             return scope:TextLabel {
                 Text = scope:Computed(function()
-                    return `Score: {score:Get()}`
+                    return `Score: {stats.Score:Get()}`
                 end),
             }
         end)
@@ -39,6 +35,9 @@ return Flite.createController("HudController", function(self)
     end)
 end)
 ```
+
+Service-proxy fields are already Weave state. An adapter copy is only needed
+when the UI intentionally transforms or buffers the replicated value.
 
 ## WeaveKit
 
@@ -52,3 +51,10 @@ Weave       reactive UI ownership
 WeaveKit    composed UI components
 Flite       services, networking, state, and lifecycle
 ```
+
+## In Crystal Run
+
+Start with Flite's [authoritative loop](./project-crystal-run), then follow the
+cross-library project map through Echo events, the Weave HUD, and WeaveKit
+surfaces. Each layer consumes a public contract instead of reaching into an
+upstream implementation.
