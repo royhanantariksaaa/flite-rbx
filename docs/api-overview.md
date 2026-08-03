@@ -16,7 +16,7 @@ description: Navigate Flite's root, Service, Controller, State, networking, life
   <a href="/flite-rbx/api/Flite/"><span className="streamline-icon streamline-icon--identity" aria-hidden="true"></span><span><strong>Flite</strong><br/><small>Register modules, configure startup, build contracts, and control runtime.</small></span><span>Root module</span></a>
   <a href="/flite-rbx/api/Service/"><span className="streamline-icon streamline-icon--code" aria-hidden="true"></span><span><strong>Service</strong><br/><small>Own server state, methods, signals, persistence, players, and world hooks.</small></span><span>Server</span></a>
   <a href="/flite-rbx/api/Controller/"><span className="streamline-icon streamline-icon--play" aria-hidden="true"></span><span><strong>Controller</strong><br/><small>Own client state adapters, UI, input, sound, and render lifecycle.</small></span><span>Client</span></a>
-  <a href="/flite-rbx/api/State/"><span className="streamline-icon streamline-icon--check" aria-hidden="true"></span><span><strong>State</strong><br/><small>Read server and client state families plus their signal facade.</small></span><span>Both</span></a>
+  <a href="/flite-rbx/api/MapState/"><span className="streamline-icon streamline-icon--check" aria-hidden="true"></span><span><strong>State families</strong><br/><small>Read each concrete server state API and its replication contract.</small></span><span>Server</span></a>
 </div>
 
 ## Root registration and runtime
@@ -88,11 +88,11 @@ effects, Instances, and registered cleanup share one lifetime.
 
 | Family | Owner and replication |
 |---|---|
-| `MapState` | Server keyed state, optimized for per-player values and replicated to each affected client. |
-| `ValueState` | One server scalar replicated to every client. |
-| `ChannelState` | Server state replicated only to subscribed players. |
-| `ComputedState` | Server derived state with optional replication. |
-| `GlobalValueState` | Cross-server value coordinated through MemoryStore and MessagingService. |
+| [`MapState`](/flite-rbx/api/MapState/) | Server keyed state, optimized for per-player values and replicated to each affected client. |
+| [`ValueState`](/flite-rbx/api/ValueState/) | One server scalar replicated to every client. |
+| [`ChannelState`](/flite-rbx/api/ChannelState/) | Server state replicated only to subscribed players. |
+| [`ComputedState`](/flite-rbx/api/ComputedState/) | Server derived state with optional replication. |
+| [`GlobalValueState`](/flite-rbx/api/GlobalValueState/) | Cross-server value coordinated through MemoryStore and MessagingService. |
 | Client proxy state | Weave state hydrated from replicated service metadata. |
 
 Server states compose local `fire`, `connect`, and lifecycle behavior through

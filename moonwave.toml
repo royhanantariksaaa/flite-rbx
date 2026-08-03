@@ -2,7 +2,20 @@ title = "Flite"
 gitRepoUrl = "https://github.com/royhanantariksaaa/flite-rbx"
 gitSourceBranch = "main"
 changelog = false
-classOrder = ["Flite", "Service", "Controller", "State"]
+classOrder = [
+    "Flite",
+    "Service",
+    "Controller",
+    "Domain",
+    "RequestContext",
+    "CancelToken",
+    "Signal",
+    "MapState",
+    "ValueState",
+    "ChannelState",
+    "ComputedState",
+    "GlobalValueState",
+]
 
 [home]
 enabled = true

@@ -451,6 +451,16 @@ function FrameworkClient.start(controllers: any, options: StartOptions?)
 					warn(`[Framework] Controller onStop failed for {controller.Name}: {err}`)
 				end
 			end
+
+			local scope = controller.scope
+			if type(scope) == "table" and type(scope.Destroy) == "function" then
+				local ok, err = pcall(function()
+					scope:Destroy()
+				end)
+				if not ok then
+					warn(`[Framework] Controller scope cleanup failed for {controller.Name}: {err}`)
+				end
+			end
 		end
 
 		for _, conn in heartbeatConnections do

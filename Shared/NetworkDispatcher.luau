@@ -283,6 +283,14 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			)
 		end
 
+		local resultCount = results.n - 1
+		if resultCount == 1 and FrameworkError.isError(results[2]) then
+			return results[2]
+		end
+		if resultCount >= 2 and results[2] == nil and FrameworkError.isError(results[3]) then
+			return nil, results[3]
+		end
+
 		if not RequestValidator.validateReturns(scopeName, methodName, config, table.unpack(results, 2, results.n)) then
 			return nil, FrameworkError.new(
 				FrameworkError.Codes.ValidationError,
