@@ -16,6 +16,11 @@ receives a Promise result but never writes the authoritative state.
   <figcaption>A real Flite request crossing the client-server boundary and returning validated state.</figcaption>
 </figure>
 
+:::tip Trace requests alongside the tutorial
+Open the [Flite Playground](./playground) to compare accepted calls with type,
+permission, rate-limit, and gameplay-rule rejections.
+:::
+
 ## Before you start
 
 Flite, Weave, and their leaf dependencies use sibling absolute requires:

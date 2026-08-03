@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Flite Network Playground</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">F</span>
+      <div>
+        <strong>Flite Playground</strong>
+        <span>Validated request laboratory</span>
+      </div>
+    </div>
+    <div class="appbar-actions">
+      <span class="model-badge">Browser model</span>
+      <a href="../docs/tutorial-networked-coins/" target="_top">Open tutorial</a>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="editor-panel" aria-labelledby="requests-heading">
+      <div class="panel-heading">
+        <div>
+          <span class="eyebrow">Editable client calls</span>
+          <h1 id="requests-heading">Request script</h1>
+        </div>
+        <label class="example-picker">
+          <span>Example</span>
+          <select id="examplePicker">
+            <option value="accepted">Accepted requests</option>
+            <option value="types">Contract rejection</option>
+            <option value="ranges">Gameplay rule</option>
+            <option value="permission">Permission denial</option>
+          </select>
+        </label>
+      </div>
+
+      <textarea id="scriptEditor" aria-label="Flite client request script" spellcheck="false"></textarea>
+
+      <div class="editor-actions">
+        <button class="primary" id="runButton" type="button">Send requests</button>
+        <button class="secondary" id="resetButton" type="button">Reset state</button>
+      </div>
+      <p class="editor-error" id="editorError" role="alert"></p>
+
+      <fieldset class="control-group">
+        <legend>Server policy</legend>
+        <div class="control-grid">
+          <label>
+            <span>Permission</span>
+            <select id="policyPicker">
+              <option value="allow">Allow all</option>
+              <option value="vip">VIP only</option>
+              <option value="deny">Deny all</option>
+            </select>
+          </label>
+          <label>
+            <span>Calling player</span>
+            <select id="playerPicker">
+              <option value="standard">Standard player</option>
+              <option value="vip">VIP player</option>
+            </select>
+          </label>
+        </div>
+        <label class="check-control">
+          <input id="rateLimitInput" type="checkbox">
+          <span>
+            <strong>Sliding-window rate limit</strong>
+            <small>Allow one request in this run.</small>
+          </span>
+        </label>
+      </fieldset>
+
+      <div class="contract-summary">
+        <span>args = { "number" }</span>
+        <span>returns = { "number" }</span>
+        <span>rule = 1..100</span>
+      </div>
+
+      <p class="model-note">
+        Models Flite validation and authority boundaries in the browser.
+        Roblox transport, Player identity, and replication run in Studio.
+      </p>
+    </section>
+
+    <section class="stage" aria-labelledby="stage-heading">
+      <div class="stage-heading">
+        <div>
+          <span class="eyebrow">Request execution</span>
+          <h2 id="stage-heading">Client to server pipeline</h2>
+        </div>
+        <span class="runtime-state" id="runtimeState">Ready</span>
+      </div>
+
+      <div class="metrics" aria-label="Request metrics">
+        <div class="metric">
+          <span>Accepted</span>
+          <strong id="acceptedCount">0</strong>
+        </div>
+        <div class="metric">
+          <span>Rejected</span>
+          <strong id="rejectedCount">0</strong>
+        </div>
+        <div class="metric coins">
+          <span>Authoritative coins</span>
+          <strong id="coinCount">0</strong>
+        </div>
+      </div>
+
+      <section class="pipeline" id="pipeline" aria-label="Flite request stages">
+        <div class="pipeline-step" data-step="proxy">
+          <span class="step-index">1</span>
+          <strong>Client proxy</strong>
+          <small>serialize call</small>
+        </div>
+        <span class="connector" aria-hidden="true"></span>
+        <div class="pipeline-step" data-step="contract">
+          <span class="step-index">2</span>
+          <strong>Contract</strong>
+          <small>type check</small>
+        </div>
+        <span class="connector" aria-hidden="true"></span>
+        <div class="pipeline-step" data-step="policy">
+          <span class="step-index">3</span>
+          <strong>Policy</strong>
+          <small>allow + rate</small>
+        </div>
+        <span class="connector" aria-hidden="true"></span>
+        <div class="pipeline-step" data-step="handler">
+          <span class="step-index">4</span>
+          <strong>Handler</strong>
+          <small>gameplay rule</small>
+        </div>
+        <span class="connector" aria-hidden="true"></span>
+        <div class="pipeline-step" data-step="state">
+          <span class="step-index">5</span>
+          <strong>MapState</strong>
+          <small>server write</small>
+        </div>
+        <span class="connector" aria-hidden="true"></span>
+        <div class="pipeline-step" data-step="promise">
+          <span class="step-index">6</span>
+          <strong>Promise</strong>
+          <small>resolve result</small>
+        </div>
+      </section>
+
+      <div class="request-readout">
+        <div>
+          <span>Current request</span>
+          <strong id="currentRequest">No request in flight</strong>
+        </div>
+        <div class="authority">
+          <span>Authority</span>
+          <strong>Server only</strong>
+        </div>
+      </div>
+
+      <div class="stage-lower">
+        <section class="results-panel" aria-labelledby="results-heading">
+          <div class="section-heading">
+            <h3 id="results-heading">Promise results</h3>
+            <span>Newest last</span>
+          </div>
+          <ol id="results" class="results" aria-live="polite"></ol>
+        </section>
+
+        <section class="state-panel" aria-labelledby="state-heading">
+          <div class="section-heading">
+            <h3 id="state-heading">Server state</h3>
+            <span>coins:get(player)</span>
+          </div>
+          <div class="coin-vault">
+            <span class="coin-symbol" aria-hidden="true">C</span>
+            <div>
+              <strong id="vaultCount">0</strong>
+              <span>validated coins</span>
+            </div>
+          </div>
+          <div class="quick-actions">
+            <button data-amount="10" type="button">Request +10</button>
+            <button data-amount="50" type="button">Request +50</button>
+            <button data-amount="-5" type="button">Try -5</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
