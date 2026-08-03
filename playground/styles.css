@@ -109,7 +109,7 @@ textarea {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(360px, 0.78fr) minmax(650px, 1.55fr);
+  grid-template-columns: minmax(320px, 0.78fr) minmax(560px, 1.55fr);
   min-height: calc(100vh - 64px);
 }
 
