@@ -20,7 +20,7 @@ storage and replication behavior.
 ## MapState
 
 ```lua
-local coins = self:usePlayerState("Coins", 0)
+local coins = self:useMapState("Coins", 0)
 
 coins:set(player, 25)
 coins:update(player, function(value)
@@ -36,7 +36,7 @@ map so generic state use does not inherit Player lifecycle assumptions.
 ## Shared value
 
 ```lua
-local roundState = self:useSharedState("Round", "Waiting")
+local roundState = self:useValueState("Round", "Waiting")
 
 roundState:set("Active")
 roundState:observe(function(value, oldValue)
@@ -49,9 +49,14 @@ end)
 ## Computed state
 
 ```lua
-local aliveCount = self:useComputedState("AliveCount", function()
-    return countAlivePlayers()
-end)
+local roundMessage = self:useComputedState(
+    "RoundMessage",
+    { roundState },
+    function(state)
+        return `Round is {state:get()}`
+    end,
+    { replicate = true }
+)
 ```
 
 Computed state caches its last value and only emits when the equality policy

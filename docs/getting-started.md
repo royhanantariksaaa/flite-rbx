@@ -54,3 +54,6 @@ end)
 ```
 
 Client service calls return Promises and accept both dot and colon invocation.
+
+Continue with [Build a Networked Coin Service](./tutorial-networked-coins) for
+a complete service, controller, validation contract, state, and bootstrap flow.

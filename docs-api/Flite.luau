@@ -23,17 +23,17 @@ function Service:expose(nameOrNames: any, configOrCallback: any?, callback: any?
 --- Creates a framework signal owned by the service.
 function Service:useSignal(name: string, options: any?): any return nil end
 
---- Creates per-player map state.
-function Service:usePlayerState(name: string, defaultValue: any): any return nil end
+--- Creates keyed or per-player replicated map state.
+function Service:useMapState(name: string, defaultValue: any?): any return nil end
 
 --- Creates globally replicated scalar state.
-function Service:useSharedState(name: string, defaultValue: any): any return nil end
+function Service:useValueState(name: string, defaultValue: any?): any return nil end
 
 --- Creates subscription-based channel state.
 function Service:useChannelState(name: string, defaultValue: any): any return nil end
 
---- Creates computed replicated state.
-function Service:useComputedState(name: string, compute: (any) -> any): any return nil end
+--- Creates computed state from explicit dependencies.
+function Service:useComputedState(name: string, dependencies: { any }, compute: (...any) -> any, options: any?): any return nil end
 
 --- Registers setup-phase initialization.
 function Service:onInit(callback: () -> ()) end
@@ -54,8 +54,17 @@ function Service:AddCleanup(resource: any): any return resource end
 ]=]
 local Controller = {}
 
---- Declares a service, controller, or domain dependency.
-function Controller:use(name: string): any return nil end
+--- Declares a dependency on a server service and returns its client proxy.
+function Controller:useService(name: string): any return nil end
+
+--- Declares a dependency on another client controller.
+function Controller:useController(name: string): any return nil end
+
+--- Declares a dependency on a shared domain.
+function Controller:useDomain(name: string): any return nil end
+
+--- Reads and optionally observes one replicated service state field.
+function Controller:useServiceState(target: any, field: string, callback: ((any, any) -> ())?): any return nil end
 
 --- Registers setup-phase initialization.
 function Controller:onInit(callback: () -> ()) end

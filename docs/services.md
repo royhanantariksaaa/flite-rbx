@@ -11,7 +11,7 @@ dependency order.
 
 ```lua
 local InventoryService = Flite.createService("InventoryService", function(self)
-    local inventories = self:usePlayerState("Inventory", {})
+    local inventories = self:useMapState("Inventory", {})
 
     self:expose("getInventory", function(service, player, ctx)
         return inventories:get(player)
@@ -44,8 +44,8 @@ dependencies are rejected instead of producing partial startup.
 |---|---|
 | `use` | Resolves a service or domain dependency. |
 | `useSignal` | Creates an owned local/network signal. |
-| `usePlayerState` | Creates per-player map state. |
-| `useSharedState` | Creates globally replicated scalar state. |
+| `useMapState` | Creates keyed or per-player map state. |
+| `useValueState` | Creates globally replicated scalar state. |
 | `useChannelState` | Creates subscription-based state. |
 | `useComputedState` | Creates derived replicated state. |
 | `useGlobalValue` | Creates cross-server MessagingService state. |
