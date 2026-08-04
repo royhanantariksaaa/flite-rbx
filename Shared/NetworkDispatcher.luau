@@ -8,7 +8,7 @@
 	Handles wiring up the global StateEvent, SignalEvent, and MethodEvent routing.
 ]=]
 
-local BufferCodec = require(script.Parent.BufferCodec)
+local CodecPlan = require(script.Parent.CodecPlan)
 local RequestValidator = require(script.Parent.RequestValidator)
 local FrameworkError = require(script.Parent.FrameworkError)
 
@@ -139,7 +139,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		end
 
 		local values = table.pack(...)
-		local ok, buf, inst = pcall(BufferCodec.serialize, returnSchemas, table.unpack(values, 1, values.n))
+		local serializer = CodecPlan.getSerializer(returnSchemas)
+		local ok, buf, inst = pcall(serializer, table.unpack(values, 1, values.n))
 		if not ok then
 			return nil
 		end
@@ -169,7 +170,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		end
 
 		if type(args[1]) == "buffer" and isPureSchema(argsSchema) then
-			local success, result = pcall(BufferCodec.deserialize, argsSchema, args[1], args[2] or {})
+			local deserializer = CodecPlan.getDeserializer(argsSchema)
+			local success, result = pcall(deserializer, args[1], args[2] or {})
 			if not success then
 				return false, args, FrameworkError.new(
 					FrameworkError.Codes.ValidationError,
@@ -190,6 +192,122 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			table.unpack(args, 1, args.n)
 		)
 		return isValid, args, validationError
+	end
+
+	local function createRequestContext(
+		player: Player,
+		scopeName: string,
+		methodName: string,
+		metadata: any?,
+		tokenId: any?
+	)
+		local timeoutMs = nil
+		if metadata and type(metadata.timeoutMs) == "number" then
+			timeoutMs = math.clamp(metadata.timeoutMs, 1, 120000)
+		end
+
+		return setmetatable({
+			player = player,
+			scope = scopeName,
+			method = methodName,
+			metadata = metadata,
+			timeoutMs = timeoutMs,
+			_startedAt = os.clock(),
+			_tokenId = tokenId,
+			_cancelledRequests = cancelledRequestsByPlayer,
+		}, RequestContext)
+	end
+
+	-- Keep the common schema sizes allocation-free while preserving a trailing context.
+	local function protectedInvoke(fn: (...any) -> ...any, target: any, player: Player, args: any, requestContext: any): any
+		local count = args.n
+		if count == 0 then
+			return table.pack(pcall(fn, target, player, requestContext))
+		elseif count == 1 then
+			return table.pack(pcall(fn, target, player, args[1], requestContext))
+		elseif count == 2 then
+			return table.pack(pcall(fn, target, player, args[1], args[2], requestContext))
+		elseif count == 3 then
+			return table.pack(pcall(fn, target, player, args[1], args[2], args[3], requestContext))
+		elseif count == 4 then
+			return table.pack(pcall(fn, target, player, args[1], args[2], args[3], args[4], requestContext))
+		end
+
+		local invokeArgs = table.create(count + 3)
+		invokeArgs[1] = target
+		invokeArgs[2] = player
+		table.move(args, 1, count, 3, invokeArgs)
+		invokeArgs[count + 3] = requestContext
+		return table.pack(pcall(fn, table.unpack(invokeArgs, 1, count + 3)))
+	end
+
+	local function dispatchMethod(
+		player: Player,
+		target: any,
+		targetKind: string,
+		scopeName: string,
+		methodName: string,
+		fn: (...any) -> ...any,
+		config: any,
+		args: any,
+		metadata: any?,
+		tokenId: any?
+	): ...any
+		local requestContext = createRequestContext(player, scopeName, methodName, metadata, tokenId)
+		local activeOk, activeErr = requestContext:assertActive()
+		if not activeOk then
+			return nil, activeErr
+		end
+
+		local isValid, decodedArgs, validationError = decodeAndValidate(
+			player,
+			config,
+			args,
+			scopeName,
+			target,
+			methodName,
+			metadata,
+			requestContext
+		)
+		if not isValid then
+			return nil, validationError
+		end
+
+		local results = protectedInvoke(fn, target, player, decodedArgs, requestContext)
+		if not results[1] then
+			warn(`[Framework] Server Error in {targetKind} {scopeName}.{methodName} invoked by {player.Name}: {results[2]}`)
+			return nil, FrameworkError.new(
+				FrameworkError.Codes.ServerError,
+				`{targetKind} {scopeName}.{methodName} failed`,
+				{ raw = results[2] }
+			)
+		end
+
+		local resultCount = results.n - 1
+		if resultCount == 1 and FrameworkError.isError(results[2]) then
+			return results[2]
+		end
+		if resultCount >= 2 and results[2] == nil and FrameworkError.isError(results[3]) then
+			return nil, results[3]
+		end
+
+		if not RequestValidator.validateReturns(scopeName, methodName, config, table.unpack(results, 2, results.n)) then
+			return nil, FrameworkError.new(
+				FrameworkError.Codes.ValidationError,
+				`invalid return payload from {scopeName}.{methodName}`
+			)
+		end
+
+		local stillActive, activeErrAfter = requestContext:assertActive()
+		if not stillActive then
+			return nil, activeErrAfter
+		end
+
+		local bufferedReturn = encodeBufferedReturn(config, table.unpack(results, 2, results.n))
+		if bufferedReturn ~= nil then
+			return bufferedReturn
+		end
+		return table.unpack(results, 2, results.n)
 	end
 
 	local stateConnection = stateEvent.OnServerEvent:Connect(function(player, serviceName, fieldName)
@@ -262,23 +380,6 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			end
 		end
 
-		local function createRequestContext(scopeName: string)
-			local timeoutMs = nil
-			if metadata and type(metadata.timeoutMs) == "number" then
-				timeoutMs = math.clamp(metadata.timeoutMs, 1, 120000)
-			end
-			return setmetatable({
-				player = player,
-				scope = scopeName,
-				method = methodName,
-				metadata = metadata,
-				timeoutMs = timeoutMs,
-				_startedAt = os.clock(),
-				_tokenId = tokenId,
-				_cancelledRequests = cancelledRequestsByPlayer,
-			}, RequestContext)
-		end
-		
 		-- Check if it's a domain call first
 		if string.sub(serviceName, -7) == "_Domain" then
 			local trueDomainName = string.sub(serviceName, 1, -8)
@@ -286,51 +387,20 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			if domain then
 				local fn = domain[methodName]
 				if type(fn) == "function" then
-					local config = domain._exposedMethods[methodName] or {}
-					local requestContext = createRequestContext(trueDomainName)
-					local activeOk, activeErr = requestContext:assertActive()
-					if not activeOk then
-						return nil, activeErr
-					end
-					local isValid, decodedArgs, validationError = decodeAndValidate(
+					local exposedMethods = domain._exposedMethods
+					local config = if type(exposedMethods) == "table" then exposedMethods[methodName] or {} else {}
+					return dispatchMethod(
 						player,
+						domain,
+						"Domain",
+						trueDomainName,
+						methodName,
+						fn,
 						config,
 						args,
-						trueDomainName,
-						domain,
-						methodName,
 						metadata,
-						requestContext
+						tokenId
 					)
-					if not isValid then
-						return nil, validationError
-					end
-					local results = table.pack(
-						pcall(fn, domain, player, table.unpack(decodedArgs, 1, decodedArgs.n), requestContext)
-					)
-					if not results[1] then
-						warn(`[Framework] Server Error in Domain {trueDomainName}.{methodName} invoked by {player.Name}: {results[2]}`)
-						return nil, FrameworkError.new(
-							FrameworkError.Codes.ServerError,
-							`Domain {trueDomainName}.{methodName} failed`,
-							{ raw = results[2] }
-						)
-					end
-					if not RequestValidator.validateReturns(trueDomainName, methodName, config, table.unpack(results, 2, results.n)) then
-						return nil, FrameworkError.new(
-							FrameworkError.Codes.ValidationError,
-							`invalid return payload from {trueDomainName}.{methodName}`
-						)
-					end
-					local stillActive, activeErrAfter = requestContext:assertActive()
-					if not stillActive then
-						return nil, activeErrAfter
-					end
-					local bufferedReturn = encodeBufferedReturn(config, table.unpack(results, 2, results.n))
-					if bufferedReturn ~= nil then
-						return bufferedReturn
-					end
-					return table.unpack(results, 2, results.n)
 				end
 			end
 			return nil, FrameworkError.new(FrameworkError.Codes.DomainNotFound, `Domain "{trueDomainName}" not found`)
@@ -343,50 +413,18 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			if config then
 				local fn = service[methodName]
 				if type(fn) == "function" then
-					local requestContext = createRequestContext(serviceName)
-					local activeOk, activeErr = requestContext:assertActive()
-					if not activeOk then
-						return nil, activeErr
-					end
-					local isValid, decodedArgs, validationError = decodeAndValidate(
+					return dispatchMethod(
 						player,
+						service,
+						"Service",
+						serviceName,
+						methodName,
+						fn,
 						config,
 						args,
-						serviceName,
-						service,
-						methodName,
 						metadata,
-						requestContext
+						tokenId
 					)
-					if not isValid then
-						return nil, validationError
-					end
-					local results = table.pack(
-						pcall(fn, service, player, table.unpack(decodedArgs, 1, decodedArgs.n), requestContext)
-					)
-					if not results[1] then
-						warn(`[Framework] Server Error in Service {serviceName}.{methodName} invoked by {player.Name}: {results[2]}`)
-						return nil, FrameworkError.new(
-							FrameworkError.Codes.ServerError,
-							`Service {serviceName}.{methodName} failed`,
-							{ raw = results[2] }
-						)
-					end
-					if not RequestValidator.validateReturns(serviceName, methodName, config, table.unpack(results, 2, results.n)) then
-						return nil, FrameworkError.new(
-							FrameworkError.Codes.ValidationError,
-							`invalid return payload from {serviceName}.{methodName}`
-						)
-					end
-					local stillActive, activeErrAfter = requestContext:assertActive()
-					if not stillActive then
-						return nil, activeErrAfter
-					end
-					local bufferedReturn = encodeBufferedReturn(config, table.unpack(results, 2, results.n))
-					if bufferedReturn ~= nil then
-						return bufferedReturn
-					end
-					return table.unpack(results, 2, results.n)
 				end
 				return nil, FrameworkError.new(
 					FrameworkError.Codes.MethodNotFound,

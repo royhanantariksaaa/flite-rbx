@@ -1,0 +1,74 @@
+---
+sidebar_position: 1
+slug: /intro
+title: Flite
+description: Learn where Flite fits and choose a path through the handbook.
+hide_title: true
+---
+
+<LessonHeader
+  title="Flite"
+  chapter="Introduction / Chapter 1"
+  summary="Flite is a typed Roblox game framework for services, controllers, shared domains, networking, reactive state, persistence, and lifecycle hooks. It keeps server authority explicit while giving client code ergonomic service proxies."
+  progress={20}
+/>
+
+<GuideCallout title="By the end of this chapter" variant="success">
+  <ul>
+    <li>See how services, controllers, networking, state, and persistence fit together.</li>
+    <li>Choose a focused lesson, request lab, or complete game track.</li>
+    <li>Identify the server-authoritative boundaries Flite is designed to protect.</li>
+  </ul>
+</GuideCallout>
+
+<DemoFrame
+  title="Networked coin request in Studio"
+  description="A validated service call crossing the client-server boundary while state remains authoritative."
+  motionSrc="/tutorials/flite-networked-coins.gif"
+  stillSrc="/tutorials/flite-networked-coins.png"
+  alt="A Flite service request crossing the client-server boundary in Roblox Studio"
+/>
+
+## Choose your path
+
+<LearningPath items={[
+  {
+    eyebrow: "01 / Experiment",
+    title: "Trace a request",
+    description: "Trigger contract, policy, rule, rate-limit, state, and Promise outcomes.",
+    href: "/docs/playground",
+  },
+  {
+    eyebrow: "02 / Focus",
+    title: "Create a coin service",
+    description: "Learn one validated server boundary and its client controller end to end.",
+    href: "/docs/tutorial-networked-coins",
+  },
+  {
+    eyebrow: "03 / Complete game",
+    title: "Build Crystal Run's core",
+    description: "Create the arena, round loop, pickups, ready request, state, and saves.",
+    href: "/docs/project-crystal-run",
+  },
+  {
+    eyebrow: "04 / Reference",
+    title: "Explore the framework",
+    description: "Find services, controllers, domains, persistence, state, and networking APIs.",
+    href: "/docs/api-overview",
+  },
+]} />
+
+## Why Flite
+
+- **Structured ownership:** services, controllers, and domains have explicit setup, dependency, startup, and teardown phases.
+- **One networking layer:** exposed methods, signals, validation, permissions, cancellation, progress, and rate limits share one transport.
+- **Reactive state:** per-player, global, channel, computed, and cross-server state types expose a consistent observed signal surface.
+- **Typed contracts:** runtime validation and compiled buffer codecs protect high-value boundaries without infecting business logic.
+
+Continue with [Getting Started](getting-started), use the
+[interactive playground](playground) to trace request gates, then build
+Crystal Run's [complete server and client core](project-crystal-run).
+
+<GuideCallout title="Runtime dependencies">
+  <p>Flite uses Echo for local signals, Promise for asynchronous client requests, and Weave for reactive client state integration.</p>
+</GuideCallout>

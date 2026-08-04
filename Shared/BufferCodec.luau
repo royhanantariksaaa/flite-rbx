@@ -9,7 +9,7 @@
 	to handle malformed input — the internal loops are pcall-free for speed.
 
 	Use `compileSerializer` / `compileDeserializer` for arity-specialized
-	functions that eliminate loop overhead for ≤8 args. Inspired by jecs'
+	functions that eliminate loop overhead for up to four args. Inspired by jecs'
 	upvalue-specialized query iterators.
 ]=]
 
@@ -171,7 +171,7 @@ end
 --[=[
 	Compiles a set of schemas into an arity-specialized serializer function.
 	The returned function captures each schema's getSize/pack as upvalues,
-	eliminating loop overhead for ≤4 args. Falls back to generic serialize
+	eliminating loop overhead for up to four args. Falls back to generic serialize
 	for >4 args.
 
 	@param schemas { any } -- ordered `t` schemas
@@ -200,7 +200,7 @@ end
 --[=[
 	Compiles a set of schemas into an arity-specialized deserializer function.
 	The returned function captures each schema's unpack as upvalues,
-	eliminating loop overhead for ≤4 args. Falls back to generic deserialize
+	eliminating loop overhead for up to four args. Falls back to generic deserialize
 	for >4 args.
 
 	@param schemas { any } -- ordered `t` schemas

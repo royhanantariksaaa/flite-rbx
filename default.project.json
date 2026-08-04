@@ -4,8 +4,18 @@
     "$className": "DataModel",
     "ReplicatedStorage": {
       "Libraries": {
+        "$className": "Folder",
         "Flite": {
-          "$path": "."
+          "$path": "src",
+          "Client": {
+            "$path": "Client"
+          },
+          "Server": {
+            "$path": "Server"
+          },
+          "Shared": {
+            "$path": "Shared"
+          }
         }
       }
     }

@@ -1,0 +1,78 @@
+title = "Flite"
+gitRepoUrl = "https://github.com/royhanantariksaaa/flite-rbx"
+gitSourceBranch = "main"
+changelog = false
+classOrder = [
+    "Flite",
+    "Service",
+    "Controller",
+    "Domain",
+    "RequestContext",
+    "CancelToken",
+    "Signal",
+    "MapState",
+    "ValueState",
+    "ChannelState",
+    "ComputedState",
+    "GlobalValueState",
+]
+
+[home]
+enabled = true
+includeReadme = false
+
+[docusaurus]
+organizationName = "royhanantariksaaa"
+projectName = "flite-rbx"
+url = "https://royhanantariksaaa.github.io"
+baseUrl = "/flite-rbx/"
+tagline = "Typed services, state, and networking for Roblox."
+favicon = "/mark.png"
+onBrokenLinks = "warn"
+onBrokenMarkdownLinks = "warn"
+
+[[navbar.items]]
+to = "docs/playground"
+label = "Playground"
+position = "left"
+
+[[navbar.items]]
+href = "https://royhanantariksaaa.github.io/echo-rbx/"
+label = "Echo"
+position = "right"
+
+[[navbar.items]]
+href = "https://royhanantariksaaa.github.io/weave-rbx/"
+label = "Weave"
+position = "right"
+
+[[navbar.items]]
+href = "https://royhanantariksaaa.github.io/weavekit-rbx/"
+label = "WeaveKit"
+position = "right"
+
+[footer]
+style = "dark"
+copyright = "Flite documentation. Built with Moonwave and Docusaurus."
+
+[[footer.links]]
+title = "Libraries"
+
+[[footer.links.items]]
+label = "Echo"
+href = "https://royhanantariksaaa.github.io/echo-rbx/"
+
+[[footer.links.items]]
+label = "Weave"
+href = "https://royhanantariksaaa.github.io/weave-rbx/"
+
+[[footer.links.items]]
+label = "WeaveKit"
+href = "https://royhanantariksaaa.github.io/weavekit-rbx/"
+
+[[footer.links]]
+title = "Credits"
+
+[[footer.links.items]]
+label = "Streamline Core icons (CC BY 4.0)"
+href = "https://streamlinehq.com"

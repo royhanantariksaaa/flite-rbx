@@ -37,6 +37,50 @@ local FrameworkError = require(script.Shared.FrameworkError)
 local PermissionPolicy = require(script.Shared.PermissionPolicy)
 local FrameworkComm = FrameworkBootstrap.ensureFrameworkComm()
 
+export type SignalConnection = {
+	connected: boolean,
+	disconnect: (self: SignalConnection) -> (),
+}
+
+export type RateLimitConfig = {
+	limit: number,
+	window: number?,
+	windowMs: number?,
+}
+
+export type ExposeConfig = {
+	args: { any }?,
+	returns: { any }?,
+	contract: any?,
+	rateLimit: (number | RateLimitConfig)?,
+	onSpam: ((Player) -> ())?,
+	allow: any?,
+	middleware: (string | ((any, () -> boolean) -> boolean?) | { any })?,
+}
+
+export type RequestContext = {
+	player: Player,
+	scope: string,
+	method: string,
+	metadata: any?,
+	timeoutMs: number?,
+	elapsedMs: (self: RequestContext) -> number,
+	remainingMs: (self: RequestContext) -> number?,
+	isTimedOut: (self: RequestContext) -> boolean,
+	isCanceled: (self: RequestContext) -> boolean,
+	assertActive: (self: RequestContext) -> (boolean, any?),
+	error: (self: RequestContext, code: string, message: string, details: any?) -> any,
+	pushProgress: (self: RequestContext, payload: any) -> (),
+}
+
+export type CancellationToken = {
+	id: string,
+	isCancelled: (self: CancellationToken) -> boolean,
+	getReason: (self: CancellationToken) -> any?,
+	onCancel: (self: CancellationToken, callback: (any?) -> ()) -> () -> (),
+	cancel: (self: CancellationToken, reason: any?) -> (),
+}
+
 --[=[
 	@class Signal
 
@@ -75,11 +119,11 @@ export type Signal = {
 	--[=[
 		Subscribe to this signal. Returns an RBXScriptConnection.
 	]=]
-	connect: (self: Signal, callback: (...any) -> ()) -> RBXScriptConnection,
+	connect: (self: Signal, callback: (...any) -> ()) -> SignalConnection,
 	--[=[
 		Subscribe once. Auto-disconnects after the first fire.
 	]=]
-	once: (self: Signal, callback: (...any) -> ()) -> RBXScriptConnection,
+	once: (self: Signal, callback: (...any) -> ()) -> SignalConnection,
 	--[=[
 		Yield the calling thread until this signal fires. Returns the fired args.
 	]=]
@@ -88,6 +132,13 @@ export type Signal = {
 		Destroy the signal and disconnect all listeners.
 	]=]
 	destroy: (self: Signal) -> (),
+}
+
+export type ClientSignal = {
+	connect: (self: ClientSignal, callback: (...any) -> ()) -> SignalConnection,
+	once: (self: ClientSignal, callback: (...any) -> ()) -> SignalConnection,
+	fireServer: (self: ClientSignal, ...any) -> (),
+	destroy: (self: ClientSignal) -> (),
 }
 
 --[=[
@@ -113,6 +164,8 @@ export type MapState<V> = {
 		Set a value for a specific key (commonly a Player, but any key is allowed).
 	]=]
 	set: (self: MapState<V>, key: any, value: V) -> (),
+	-- Deprecated compatibility alias for `set`.
+	setFor: (self: MapState<V>, key: any, value: V) -> (),
 	--[=[
 		Set a value for all keys whose current value passes `predicate`.
 	]=]
@@ -121,6 +174,8 @@ export type MapState<V> = {
 		Get the current value for a key. Returns the fallback default if unset.
 	]=]
 	get: (self: MapState<V>, key: any) -> V,
+	-- Deprecated compatibility alias for `get`.
+	getFor: (self: MapState<V>, key: any) -> V,
 	--[=[
 		Returns a generic-for iterator triple over all active keys and their
 		current values. Use as `for key, value in state:getEach() do`.
@@ -130,6 +185,8 @@ export type MapState<V> = {
 		Clear a specific key. It reverts to the fallback default.
 	]=]
 	clear: (self: MapState<V>, key: any) -> (),
+	-- Deprecated compatibility alias for `clear`.
+	clearFor: (self: MapState<V>, key: any) -> (),
 	--[=[
 		Clear ALL keys. Everything reverts to the fallback default.
 	]=]
@@ -154,14 +211,16 @@ export type MapState<V> = {
 		Broadcast to all clients (inherited from Signal).
 	]=]
 	fireAllClients: (self: MapState<V>, value: V) -> (),
+	fireClientAndLocal: (self: MapState<V>, player: Player, ...any) -> (),
+	fireAll: (self: MapState<V>, ...any) -> (),
 	--[=[
 		Subscribe to changes on any key.
 	]=]
-	connect: (self: MapState<V>, callback: (newValue: V, oldValue: V, key: any?) -> ()) -> RBXScriptConnection,
+	connect: (self: MapState<V>, callback: (newValue: V, oldValue: V, key: any?) -> ()) -> SignalConnection,
 	--[=[
 		Subscribe once (inherited from Signal).
 	]=]
-	once: (self: MapState<V>, callback: (newValue: V, oldValue: V, key: any?) -> ()) -> RBXScriptConnection,
+	once: (self: MapState<V>, callback: (newValue: V, oldValue: V, key: any?) -> ()) -> SignalConnection,
 	--[=[
 		Wait for next change (inherited from Signal).
 	]=]
@@ -210,14 +269,16 @@ export type ValueState<V> = {
 		Broadcast to all clients (inherited from Signal).
 	]=]
 	fireAllClients: (self: ValueState<V>, value: V) -> (),
+	fireClientAndLocal: (self: ValueState<V>, player: Player, ...any) -> (),
+	fireAll: (self: ValueState<V>, ...any) -> (),
 	--[=[
 		Subscribe to value changes.
 	]=]
-	connect: (self: ValueState<V>, callback: (newValue: V, oldValue: V) -> ()) -> RBXScriptConnection,
+	connect: (self: ValueState<V>, callback: (newValue: V, oldValue: V) -> ()) -> SignalConnection,
 	--[=[
 		Subscribe once (inherited from Signal).
 	]=]
-	once: (self: ValueState<V>, callback: (newValue: V, oldValue: V) -> ()) -> RBXScriptConnection,
+	once: (self: ValueState<V>, callback: (newValue: V, oldValue: V) -> ()) -> SignalConnection,
 	--[=[
 		Wait for next change (inherited from Signal).
 	]=]
@@ -279,14 +340,16 @@ export type ChannelState<V> = {
 		Broadcast to all clients (inherited from Signal).
 	]=]
 	fireAllClients: (self: ChannelState<V>, value: V) -> (),
+	fireClientAndLocal: (self: ChannelState<V>, player: Player, ...any) -> (),
+	fireAll: (self: ChannelState<V>, ...any) -> (),
 	--[=[
 		Subscribe to changes (inherited from Signal).
 	]=]
-	connect: (self: ChannelState<V>, callback: (newValue: V, oldValue: V) -> ()) -> RBXScriptConnection,
+	connect: (self: ChannelState<V>, callback: (newValue: V, oldValue: V) -> ()) -> SignalConnection,
 	--[=[
 		Subscribe once (inherited from Signal).
 	]=]
-	once: (self: ChannelState<V>, callback: (newValue: V, oldValue: V) -> ()) -> RBXScriptConnection,
+	once: (self: ChannelState<V>, callback: (newValue: V, oldValue: V) -> ()) -> SignalConnection,
 	--[=[
 		Wait for next change (inherited from Signal).
 	]=]
@@ -302,7 +365,9 @@ export type ChannelState<V> = {
 
 	```lua
 	local totalPower = self:useComputedState("totalPower", { weaponPower, buffMultiplier }, function(weapon, buff)
-		return weapon * buff
+		return function(player)
+			return weapon:get(player) * buff:get()
+		end
 	end, { replicate = true })
 	```
 ]=]
@@ -343,7 +408,7 @@ export type GlobalValueState<V> = {
 	--[=[
 		Set the value. Wraps update() internally for atomic cross-server sync.
 	]=]
-	set: (self: GlobalValueState<V>, value: V) -> (),
+	set: (self: GlobalValueState<V>, value: V) -> any,
 	--[=[
 		Atomic UpdateAsync wrapper. Pass a transform function that receives the
 		current value and returns the new one. Returns the raw UpdateAsync
@@ -380,6 +445,7 @@ export type Service = {
 		The name of this service.
 	]=]
 	Name: string,
+	AddCleanup: (self: Service, callback: () -> ()) -> (),
 	--[=[
 		Create per-player reactive state. Each player gets their own value.
 		Pass a string to create one state, or a table `{ fieldName = defaultValue }` to create many.
@@ -413,7 +479,9 @@ export type Service = {
 
 		```lua
 		self:useComputedState("totalPower", { weaponPower, buffMultiplier }, function(weapon, buff)
-			return weapon * buff
+			return function(player)
+				return weapon:get(player) * buff:get()
+			end
 		end, { replicate = true })
 		```
 	]=]
@@ -452,7 +520,7 @@ export type Service = {
 		self:useGlobalSignal("serverAnnouncement")
 		```
 	]=]
-	useGlobalSignal: (self: Service, name: string) -> { fire: (self: any, ...any) -> (), connect: (self: any, callback: (...any) -> ()) -> RBXScriptConnection },
+	useGlobalSignal: (self: Service, name: string) -> { fire: (self: any, ...any) -> (), connect: (self: any, callback: (...any) -> ()) -> SignalConnection },
 	--[=[
 		Register an init callback. Runs once when the service is initialized (before start).
 	]=]
@@ -525,7 +593,9 @@ export type Service = {
 		self:expose({ "buyItem", "sellItem" })
 		```
 	]=]
-	expose: (self: Service, method: string | { string }, callback: any?) -> (),
+	expose: ((self: Service, method: string, callback: (...any) -> ...any) -> ())
+		& ((self: Service, method: string, config: ExposeConfig, callback: (...any) -> ...any) -> ())
+		& ((self: Service, methods: { string }, config: ExposeConfig?) -> ()),
 	--[=[
 		Declare a dependency on another service. Returns a proxy to that service.
 
@@ -589,7 +659,7 @@ export type Service = {
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Service, value: any) -> any,
+	usePrevious: (self: Service, initialValue: any) -> ((nextValue: any) -> any),
 	--[=[
 		Create a raycast function.
 	]=]
@@ -658,6 +728,10 @@ export type Controller = {
 		Reference to the player's PlayerGui. May be nil initially; use `getPlayerGui()` for safe access.
 	]=]
 	playerGui: PlayerGui?,
+	--[=[
+		Register an arbitrary cleanup callback owned by this controller.
+	]=]
+	AddCleanup: (self: Controller, callback: () -> ()) -> (),
 	--[=[
 		Safely resolve the player's PlayerGui, optionally waiting with a timeout.
 	]=]
@@ -822,7 +896,7 @@ export type Controller = {
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Controller, value: any) -> any,
+	usePrevious: (self: Controller, initialValue: any) -> ((nextValue: any) -> any),
 	--[=[
 		Create a raycast function.
 	]=]
@@ -883,6 +957,7 @@ export type Domain = {
 		The name of this domain.
 	]=]
 	Name: string,
+	AddCleanup: (self: Domain, callback: () -> ()) -> (),
 	--[=[
 		Declare a dependency on another domain. Returns a proxy.
 
@@ -902,7 +977,8 @@ export type Domain = {
 		end)
 		```
 	]=]
-	expose: (self: Domain, method: string, callback: any, options: any?) -> (),
+	expose: ((self: Domain, method: string, callback: (...any) -> ...any) -> ())
+		& ((self: Domain, method: string, config: ExposeConfig, callback: (...any) -> ...any) -> ()),
 	--[=[
 		Schedule a function to run after a delay.
 	]=]
@@ -958,7 +1034,7 @@ export type Domain = {
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Domain, value: any) -> any,
+	usePrevious: (self: Domain, initialValue: any) -> ((nextValue: any) -> any),
 	--[=[
 		Create a raycast function.
 	]=]
@@ -1030,12 +1106,28 @@ else
 end
 local runtimeCleanup: (() -> ())? = nil
 local started = false
-type StartOptions = {
+export type StartOptions = {
 	deferLifecycle: boolean?,
 	parallelInit: boolean?,
 	manifestOnly: boolean?,
+	parallelInitMinCount: number?,
 }
 local startupOptions: StartOptions = {}
+
+local function cleanupDomains()
+	for _, domain in domains do
+		local callbacks = domain._cleanupCallbacks
+		if type(callbacks) == "table" then
+			for index = #callbacks, 1, -1 do
+				local ok, err = pcall(callbacks[index])
+				if not ok then
+					warn(`[Framework] Domain cleanup failed: {tostring(err)}`)
+				end
+			end
+			table.clear(callbacks)
+		end
+	end
+end
 
 --[=[
 	Define a contract for input validation.
@@ -1078,6 +1170,9 @@ local function mergeStartupOptions(options: StartOptions?)
 	end
 	if options.manifestOnly ~= nil then
 		startupOptions.manifestOnly = options.manifestOnly
+	end
+	if options.parallelInitMinCount ~= nil then
+		startupOptions.parallelInitMinCount = options.parallelInitMinCount
 	end
 
 	if RunService:IsServer() then
@@ -1276,6 +1371,7 @@ function Framework.start(options: StartOptions?)
 		runtimeCleanup = function()
 			cleanupServices()
 			cleanupNetwork()
+			cleanupDomains()
 		end
 	else
 		if not FrameworkClient then
@@ -1286,6 +1382,7 @@ function Framework.start(options: StartOptions?)
 		runtimeCleanup = function()
 			cleanupControllers()
 			cleanupListeners()
+			cleanupDomains()
 		end
 	end
 

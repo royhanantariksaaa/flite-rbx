@@ -29,17 +29,55 @@ local function ensurePlayerRateLimitBucket(player: Player)
 	return playerBucket
 end
 
-local function checkRateLimit(player: Player, key: string, interval: number, onSpam: ((Player) -> ())?): boolean
-	local t = os.clock()
+local function checkRateLimit(player: Player, key: string, rateLimit: any, onSpam: ((Player) -> ())?): boolean
 	local pLimits = ensurePlayerRateLimitBucket(player)
-	local last = pLimits[key]
-	if last ~= nil and t - last < interval then
+	local rejected = false
+
+	if type(rateLimit) == "number" then
+		local now = os.clock()
+		local last = pLimits[key]
+		if type(last) == "number" and now - last < rateLimit then
+			rejected = true
+		else
+			pLimits[key] = now
+		end
+	elseif type(rateLimit) == "table" then
+		local limit = math.max(1, math.floor(tonumber(rateLimit.limit) or 1))
+		local windowMs = math.max(1, tonumber(rateLimit.windowMs or rateLimit.window) or 1000)
+		local now = os.clock() * 1000
+		local history = pLimits[key]
+		if type(history) ~= "table" then
+			history = {}
+			pLimits[key] = history
+		end
+
+		local writeIndex = 1
+		for readIndex = 1, #history do
+			local timestamp = history[readIndex]
+			if now - timestamp < windowMs then
+				history[writeIndex] = timestamp
+				writeIndex += 1
+			end
+		end
+		for index = #history, writeIndex, -1 do
+			history[index] = nil
+		end
+
+		if #history >= limit then
+			rejected = true
+		else
+			history[#history + 1] = now
+		end
+	else
+		rejected = true
+	end
+
+	if rejected then
 		if type(onSpam) == "function" then
 			onSpam(player)
 		end
 		return false
 	end
-	pLimits[key] = t
 	return true
 end
 

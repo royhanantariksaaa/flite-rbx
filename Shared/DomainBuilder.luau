@@ -78,6 +78,7 @@ function DomainBuilder.build(name: string, getDomainFn: (string) -> any, setupFn
 	local domain = { Name = name }
 	domain._dependencies = context._dependencies
 	domain._exposedMethods = context._exposedMethods
+	domain._cleanupCallbacks = context._cleanupCallbacks
 	
 	-- Note: The actual method execution mapping happens in ClientDomainProxy
 	-- and ServerDomainProxy to handle the differing context environments.

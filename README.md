@@ -1,11 +1,15 @@
 # Flite
 
+[![Documentation](https://github.com/royhanantariksaaa/flite-rbx/actions/workflows/docs.yml/badge.svg)](https://royhanantariksaaa.github.io/flite-rbx/)
+
+**Documentation:** [royhanantariksaaa.github.io/flite-rbx](https://royhanantariksaaa.github.io/flite-rbx/)
+
 A composable hooks-based game framework for Roblox, built on
 [Weave](https://github.com/royhanantariksaaa/weave-rbx) and
 [Echo](https://github.com/royhanantariksaaa/echo-rbx).
 
 Flite helps you structure Roblox games using **Services** (server logic),
-**Controllers** (client logic), and **Domains** (shared logic) — with reactive
+**Controllers** (client logic), and **Domains** (shared logic) - with reactive
 state replication, typed network contracts, permission policies, DataStore
 persistence, and structured error handling.
 
@@ -18,6 +22,7 @@ reactivity powered by Weave's signal engine.
 
 - [Installation](#installation)
 - [Quick Start](#quick-start)
+- [Public API Reference](#public-api-reference)
 - [Architecture Overview](#architecture-overview)
 - [Services](#services)
   - [Service Hooks Reference](#service-hooks-reference)
@@ -32,6 +37,8 @@ reactivity powered by Weave's signal engine.
 - [Error Handling & Cancellation](#error-handling--cancellation)
 - [Universal Hooks](#universal-hooks)
 - [Integration with Weave & Echo](#integration-with-weave--echo)
+- [Performance Notes](#performance-notes)
+- [Tests](#tests)
 
 ---
 
@@ -44,7 +51,7 @@ At runtime, the following must be present:
 
 | Dependency | Path | Purpose |
 |------------|------|---------|
-| [Weave](https://github.com/royhanantariksaaa/weave-rbx) | `.Weave` | Reactivity + UI (also brings Echo, Symbol, Tween) |
+| [Weave](https://github.com/royhanantariksaaa/weave-rbx) | `.Weave` | Reactivity + UI |
 | [Echo](https://github.com/royhanantariksaaa/echo-rbx) | `.Echo` | Signal engine (for state replication) |
 | [WeaveKit](https://github.com/royhanantariksaaa/weavekit-rbx) | `.WeaveKit` | Optional — only for client `useTheme` hook |
 | `Promise` | `.Promise` | Promise library (for remote method calls) |
@@ -140,6 +147,116 @@ local Flite = require(ReplicatedStorage.Libraries.Flite)
 Flite.loadModules(script.Controllers)
 Flite.start()
 ```
+
+---
+
+## Public API Reference
+
+### Root module
+
+| API | Environment | Result / behavior |
+|-----|-------------|-------------------|
+| `Flite.createService(name, setup)` | Server | Registers a server service and returns its finalized service object. |
+| `Flite.createController(name, setup)` | Client | Registers a controller and returns its finalized controller object. |
+| `Flite.createDomain(name, setup)` | Both | Registers shared domain logic. The server returns an authoritative proxy; the client returns the local definition until proxy hydration. |
+| `Flite.loadModules(folder?)` | Both | Requires descendant `ModuleScript`s in full-name order and returns the number loaded. `nil` returns `0`. |
+| `Flite.getService(name)` | Client | Returns or hydrates a client service proxy. Server use raises an error. |
+| `Flite.getDomain(name)` | Client | Returns or hydrates a client domain proxy. Server use raises an error. |
+| `Flite.configure(options)` | Both | Stores startup options. Call before registration when using `manifestOnly`. |
+| `Flite.start(options?)` | Both | Starts networking and dependency-ordered lifecycle callbacks. Repeated calls are no-ops. |
+| `Flite.stop()` | Both | Runs teardown and releases listeners. Repeated calls are no-ops. |
+| `Flite.contract(definition)` | Both | Shallow-clones a contract and marks it for argument/return validation. |
+| `Flite.error(code, message, details?)` | Both | Creates a serializable structured framework error. |
+| `Flite.CancelToken` | Client/shared | Cancellation-token constructor and methods. |
+| `Flite.Errors` | Both | Canonical error-code table. |
+| `Flite.perm` | Server/shared | Permission-policy constructors and composition functions. |
+
+Startup options:
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `deferLifecycle` | `false` | Runs post-init lifecycle attachment in a spawned task. |
+| `parallelInit` | `false` | Allows explicitly opted-in, dependency-free initializers to run concurrently. |
+| `parallelInitMinCount` | `4` | Minimum eligible initializer count before parallel execution is used. |
+| `manifestOnly` | `false` | Publishes and consumes compact service manifests instead of legacy metadata attributes. Configure this before creating services. |
+
+### Exposed method contract
+
+Service methods support all of these setup forms:
+
+```lua
+self:expose("ping", function(service, player, ctx)
+    return "pong"
+end)
+
+self:expose("buy", {
+    args = { "string", "number" },
+    returns = { "boolean" },
+}, function(service, player, itemId, amount, ctx)
+    return true
+end)
+
+-- Expose methods assigned separately.
+self.inspect = function(service, player, ctx) return true end
+self:expose("inspect", { returns = { "boolean" } })
+self:expose({ "enable", "disable" }, { allow = Flite.perm.allowAll() })
+```
+
+| Config field | Accepted value | Behavior |
+|--------------|----------------|----------|
+| `args` | `{validator}` | Validates client arguments in order. |
+| `returns` | `{validator}` | Validates server results before returning them. |
+| `contract` | `Flite.contract(...)` | Supplies `args` and/or `returns` from a reusable contract. |
+| `allow` | policy, predicate, or boolean | Evaluated before invocation. |
+| `rateLimit` | seconds, or `{ limit, window/windowMs }` | Number form sets a minimum interval in seconds; table form limits calls within a millisecond window. |
+| `onSpam` | `(Player) -> ()` | Runs when a request is rate-limited. |
+| `middleware` | function, preset string, or array | Adds method-specific middleware after service middleware. |
+
+A validator may be a Roblox `typeof` string such as `"number"`, an optional
+string such as `"Player?"`, a predicate function, or a Flite `t` schema. Pure
+`t` schema lists use the compiled buffer codec; other validators use normal
+RemoteFunction payloads.
+
+Client proxy methods accept both `proxy.method(...)` and `proxy:method(...)`.
+They return a Promise. A `CancelToken` may be the final argument, and progress
+can be observed with `promise:onProgress(callback)` when the Promise library
+supports method attachment.
+
+### Request context
+
+The server callback always receives a `RequestContext` after its validated user
+arguments.
+
+| Field / method | Result |
+|----------------|--------|
+| `player`, `scope`, `method` | Request identity. |
+| `metadata`, `timeoutMs` | Transport metadata and clamped timeout. |
+| `ctx:elapsedMs()` | Milliseconds since dispatch began. |
+| `ctx:remainingMs()` | Remaining milliseconds, or `nil` without a timeout. |
+| `ctx:isTimedOut()` | Whether the deadline has elapsed. |
+| `ctx:isCanceled()` | Whether cancellation or timeout is active. |
+| `ctx:assertActive()` | Returns `(true, nil)` or `(false, FrameworkError)`; it does not throw. |
+| `ctx:error(code, message, details?)` | Creates a structured error. |
+| `ctx:pushProgress(payload)` | Sends progress to the calling client's Promise observer. |
+
+```lua
+self:expose("longOperation", function(service, player, ctx)
+    local active, err = ctx:assertActive()
+    if not active then return nil, err end
+    ctx:pushProgress({ status = "working" })
+    return true
+end)
+```
+
+### Cancellation token
+
+| API | Behavior |
+|-----|----------|
+| `Flite.CancelToken.new()` | Creates a token with a unique `id`. |
+| `token:cancel(reason?)` | Cancels once and notifies listeners. |
+| `token:isCancelled()` | Returns the current cancellation state. |
+| `token:getReason()` | Returns the original cancellation reason. |
+| `token:onCancel(callback)` | Subscribes, immediately invoking when already canceled; returns an unsubscribe function. |
 
 ---
 
@@ -254,17 +371,24 @@ end)
 
 | Hook | Description |
 |------|-------------|
-| `useMiddleware(fn)` | Global middleware: `(Player, methodName, ...args) -> boolean` |
+| `useMiddleware(fn)` | Service middleware: `(ctx, next) -> boolean?`; legacy player-first callbacks remain supported. |
 | `expose(method, config?, fn?)` | Expose a remoted method (see below) |
 | `useDependency(serviceName)` | Access another service or domain |
 | `useRateLimit(key, limit, windowMs)` | Per-player rate limiter factory |
 | `useTransaction(state)` | Guarded transactional update helper |
 | `usePersistent(store, fields?)` | Enable DataStore persistence (see below) |
+| `onPlayerReady(fn)` | Persistent session loaded and state hydrated. |
+| `onPlayerSessionEnd(fn)` | Persistent session about to be released. |
 
 ### Exposing Methods
 
 Exposed methods are callable from the client via `ServiceProxy`. Each method
 receives `(service, player, ...args, requestContext)`:
+
+Middleware context contains `player`, `service`, `serviceName`, `entryName`,
+packed `args`, `config`, and `metadata`. Return `false` to reject. Calling
+`next()` is supported for chain-style middleware but is not required to allow
+the request.
 
 ```lua
 self:expose("transferCoins", {
@@ -304,10 +428,11 @@ The `requestContext` (last argument) provides:
 
 ```lua
 function(service, player, amount, ctx)
-    ctx:assertActive()          -- throws if timed out or canceled
-    ctx.elapsedMs()             -- time since request started
+    local active, err = ctx:assertActive()
+    if not active then return nil, err end
+    print(ctx:elapsedMs(), ctx:remainingMs())
     ctx:pushProgress({ status = "processing" })  -- stream progress to client
-    ctx:error("RateLimited", "Too fast")
+    return nil, ctx:error("RateLimited", "Too fast")
 end
 ```
 
@@ -318,6 +443,7 @@ Signals are fire-and-listen events that can cross the network:
 ```lua
 -- Server: define and fire
 local notify = self:useSignal("Notify")
+self:expose("Notify", { args = { "string" } }) -- permit client -> server fires
 
 notify:fire("server-local only")         -- server-side listeners only
 notify:fireAllClients("to all clients")   -- clients only
@@ -333,6 +459,23 @@ end)
 -- Client: fire to server
 notifService.Notify:fireServer("client → server")
 ```
+
+Server signal methods:
+
+| Method | Destination |
+|--------|-------------|
+| `signal:fire(...)` | Local server listeners only. |
+| `signal:fireClient(player, ...)` | One client only. |
+| `signal:fireAllClients(...)` | All clients only. |
+| `signal:fireClientAndLocal(player, ...)` | One client and local server listeners. |
+| `signal:fireAll(...)` | All clients and local server listeners. |
+| `signal:connect(fn)`, `:once(fn)`, `:wait()` | Local server subscription. |
+| `signal:destroy()` | Disconnects local listeners. |
+
+Client signal proxies provide `:connect(fn)`, `:once(fn)`, `:fireServer(...)`,
+and `:destroy()`. Client-to-server firing is rejected unless the signal name is
+explicitly exposed. Reliable and unreliable signals have the same API; only
+their transport guarantees differ.
 
 ---
 
@@ -378,12 +521,15 @@ end)
 | `useServiceState(svc, field, cb?)` | `(string, string, fn?) -> State` | Bind to a replicated server state. |
 | `useDomain(name)` | `(string) -> DomainProxy` | Access a shared domain. |
 | `useSound(id, props?)` | `(number, table?) -> {play, stop}` | Play a sound parented to camera. |
+| `AddCleanup(fn)` | `(() -> ()) -> ()` | Own an arbitrary cleanup callback. |
 | `getPlayerGui(timeout?)` | `(number?) -> PlayerGui?` | Resolve PlayerGui safely. |
 | `useKey(keyCode, onDown?, onUp?)` | `(Enum.KeyCode, fn?, fn?)` | Lazy keyboard binding. |
 | `useButton(keyCode, onDown?, onUp?)` | `(Enum.KeyCode, fn?, fn?)` | Gamepad button binding. |
+| `useCharacter(player, onAdded, onRemove?)` | `(Player, fn, fn?)` | Observe any player's character. |
 | `useLocalCharacter(onAdded, onRemove?)` | `(fn, fn?)` | Observe LocalPlayer's character. |
 | `usePlayers(callback)` | `(() -> ())` | Fires immediately + on join/leave. |
 | `useTheme(preset)` | `(table)` | Set WeaveKit theme. |
+| `useWaitFor(name, timeout?)` | `(string, number?)` | Wait for a named `BindableEvent` in ReplicatedStorage. |
 | **Lifecycle** | | |
 | `onInit(fn)` | `(() -> ())` | Setup phase. |
 | `onStart(fn)` | `(() -> ())` | After all controllers init'd. |
@@ -451,6 +597,24 @@ end)
 system.emit("landed", { player = somePlayer })
 ```
 
+Domain setup API:
+
+| API | Behavior |
+|-----|----------|
+| `useDependency(domainName)` | Declares a dependency and returns its lazy proxy. |
+| `expose(name, fn)` | Registers shared logic with no validation config. |
+| `expose(name, config, fn)` | Registers shared logic with the same exposure contract used by services. |
+| `AddCleanup(fn)` | Owns cleanup that runs during `Flite.stop()`. |
+| Universal hooks | Timing, memoization, world-query, and tag hooks are composed onto the setup context. |
+
+An exposed body receives `(system, player, ...args)` during local prediction and
+`(system, player, ...args, requestContext)` on the server. `system.emit` and
+`system.on` access the local domain bus; other keys resolve available service or
+domain dependencies. Runtime proxies also expose `proxy:emit(name, payload?)`
+and `proxy:on(name, callback)`, where `:on` returns an unsubscribe function.
+Writes made through supported state `set`/`Set` methods during client prediction
+are snapshotted and rolled back if the authoritative request rejects.
+
 ---
 
 ## State Types & Replication
@@ -510,8 +674,10 @@ local buffs = self:useMapState("buffs", 0)
 local effectiveHealth = self:useComputedState(
     "effectiveHealth",
     { baseHealth, buffs },
-    function(base, buff)
-        return base + buff
+    function(baseState, buffState)
+        return function(player)
+            return baseState:get(player) + buffState:get(player)
+        end
     end,
     { replicate = true }
 )
@@ -529,6 +695,36 @@ serverTime:update(function(current)
     return current + 1
 end)
 ```
+
+### Server state API
+
+| State | Public methods |
+|-------|----------------|
+| `MapState` | `setDefault(value)`, `set(key, value)`, `setFilter(predicate, value)`, `get(key)`, `getEach()`, `clear(key)`, `clearAll()`, `observe(key, fn)`, `destroy()` |
+| `ValueState` | `set(value)`, `get()`, `observe(fn)`, `destroy()` |
+| `ChannelState` | `subscribe(player)`, `unsubscribe(player)`, `getSubscribers()`, `set(value)`, `get(player?)`, `observe(fn)`, `destroy()` |
+| `ComputedState` | `get(key?)`, `observe(key?, fn)`, `destroy()` |
+| `GlobalValueState` | `get()`, `set(value)`, `update(transform)`, `observe(fn)`, `destroy()` |
+
+`MapState:getEach()` iterates explicit overrides, not every connected player.
+The deprecated `setFor`, `getFor`, and `clearFor` aliases remain available but
+warn once; use `set`, `get`, and `clear` in new code. A computed callback receives
+the dependency objects and returns either a scalar or a `(key) -> value`
+generator. `GlobalValueState:set` and `:update` return Promises because
+MemoryStore operations yield.
+
+`MapState`, `ValueState`, and `ChannelState` compose the server signal API, so
+they also provide `fire`, `fireClient`, `fireAllClients`, `fireClientAndLocal`,
+`fireAll`, `connect`, `once`, and `wait`. Prefer `observe` for state changes when
+you need the immediate current value and an unsubscribe function.
+
+### Client state API
+
+Replicated service fields are scope-owned Weave states, not server state
+objects. Read them with `state:Get()`, `state:Peek()`, or `state()`. Use
+`self:useServiceState(service, field, callback?)` to resolve the field and own an
+observer. A server `MapState` resolves to the local player's replicated value on
+that client; the full key map remains server-only.
 
 ---
 
@@ -561,6 +757,11 @@ perm.any(p1, p2, p3)              -- any child allows
 perm.all(p1, p2, p3)              -- all children must allow
 perm.negate(p1)                   -- invert
 ```
+
+`Flite.perm.evaluate(policy, context)` accepts a policy object, predicate, or
+boolean and returns `(allowed, reason?)`. `custom`, `any`, `all`, and `negate`
+compose policies without subclassing. Permission callbacks receive
+`{ player, service, serviceName, entryName, config, metadata, requestContext }`.
 
 ---
 
@@ -619,6 +820,19 @@ DataStoreWrapper.flush(store, "match_001")  -- explicit save
 DataStoreWrapper.stopSession(store, "match_001")
 ```
 
+| API | Behavior |
+|-----|----------|
+| `createStore({ Name, Scope?, Schema, FlushInterval? })` | Creates a session-aware store and starts periodic dirty-session flushing. |
+| `startSession(store, key)` | Loads, migrates, caches, and returns mutable session data. Reuses an active session. |
+| `getSessionData(store, key)` | Returns cached data or `nil` when no session is active. |
+| `update(store, key, transform)` | Clones current data, applies a transform, marks the replacement dirty, and notifies observers. |
+| `observe(store, key, callback)` | Observes updates and returns an unsubscribe function. |
+| `flush(store, key)` | Persists dirty data without ending the session; returns success. |
+| `stopSession(store, key)` | Flushes dirty data and releases the cached session. |
+
+Schemas use `{ Initial = value, Migrations = {fn1, fn2, ...} }`; the stored
+version is the number of migrations already applied.
+
 ---
 
 ## Error Handling & Cancellation
@@ -662,7 +876,8 @@ token:cancel("user navigated away")
 -- Or check on the server side
 self:expose("longOperation", function(service, player, ctx)
     for i = 1, 1000 do
-        ctx:assertActive()  -- throws if canceled or timed out
+		local active, err = ctx:assertActive()
+		if not active then return nil, err end
         task.wait(0.1)
     end
 end)
@@ -692,9 +907,12 @@ All services, controllers, and domains share these universal hooks:
 | `useMemo(fn, deps)` | Memoized getter; recomputes when deps change. |
 | `useEffect(fn, deps)` | Runs on dep change; supports cleanup return. |
 | `useBatch(ms)` | Batched caller (coalesce rapid calls). |
-| `useRollback(state, value)` | Restore state to value on cleanup. |
+| `useRollback(state, value)` | Returns an apply function; scope cleanup restores the state value captured at setup. |
 | `useSpring(initial, stiffness?, damping?)` | Heartbeat-driven spring. |
-| `usePrevious(value)` | Returns previous value. |
+| `useCache(ttlMs, resolver)` | Identity-safe memoized resolver supporting tables, booleans, `nil`, and NaN arguments. |
+| `useOnce(key, fn)` | Returns a runner shared by key within the owning scope. |
+| `usePrevious(initial)` | Returns a tracker; `tracker(next)` returns the previous value and stores `next`. |
+| `AddCleanup(fn)` | Own an arbitrary callback in the current service, controller, or domain lifecycle. |
 
 ### World queries
 
@@ -702,8 +920,9 @@ All services, controllers, and domains share these universal hooks:
 |------|-------------|
 | `useRaycast(params?, track?)` | `(origin, dir, maxDist?) -> RaycastResult?` |
 | `useBlockcast(params?, track?)` | `(size, origin, dir, maxDist?) -> RaycastResult?` |
-| `useSpherecast(params?, track?)` | `(origin, dir, maxDist?) -> RaycastResult?` |
-| `useBoxcast(params?, track?)` | `(cframe, dir, maxDist?) -> RaycastResult?` |
+| `useShapecast(shape, params?, track?)` | `(cframe, dir, maxDist?) -> RaycastResult?` |
+| `useSpherecast(radius, params?, track?)` | `(origin, dir, maxDist?) -> RaycastResult?` |
+| `useBoxcast(size, params?, track?)` | `(cframe, dir, maxDist?) -> RaycastResult?` |
 | `useTouched(target, radius?, params?, track?)` | Overlap detection: `{Connect, Once, DisconnectAll}` |
 
 ### CollectionService
@@ -768,8 +987,8 @@ Flite's server-side state types (`MapState`, `ValueState`, `ChannelState`,
 etc.) are built on `FrameworkSignal`, which wraps an Echo signal with network
 replication. The `DomainBus` event system also uses Echo signals internally.
 
-You don't need to interact with Echo directly — Flite abstracts it behind its
-own state/signal API.
+You don't need to interact with Echo directly for Flite state or networking;
+Flite composes it behind its state and signal APIs.
 
 ### Full stack dependency chain
 
@@ -784,8 +1003,43 @@ When building a game with all three:
 2. **Weave** provides the reactive UI layer (used inside controllers)
 3. **Flite** provides the game structure (services, controllers, domains, networking)
 
-You typically only `require` Flite and Weave directly. Echo is a transitive
-dependency that "just works" underneath.
+You typically only `require` Flite and Weave from gameplay code. Echo is still
+a direct runtime dependency and must exist at `ReplicatedStorage.Libraries.Echo`.
+
+---
+
+## Performance Notes
+
+Flite optimizes data shape and dispatch work that Luau can control:
+
+- Pure schema lists compile to cached serializer/deserializer plans instead of
+  redispatching schema methods for every value.
+- The common zero-to-four-argument network paths avoid temporary invocation
+  arrays while preserving the trailing request context.
+- Player `MapState` storage uses dense slots with swap removal; non-Player keys
+  remain in a hash map.
+- Heartbeat-driven hooks share one frame scheduler instead of one
+  `RunService` connection per hook.
+- Service setup is assembled from state, signal, persistence, lifecycle, and
+  universal-hook modules; state signal behavior is composed through a shared
+  facade rather than inherited.
+
+Hot modules request Luau native compilation and optimization where appropriate.
+Luau does not expose portable user-controlled SIMD instructions or hardware
+L1/L2/L3/L4 placement, so Flite does not claim either. Packed buffers, dense
+iteration, fewer closures, and fewer transient tables are the practical ways it
+improves cache locality and gives the native runtime opportunities to optimize.
+
+---
+
+## Tests
+
+`tests/RuntimeSmoke.luau` exercises 48 runtime contracts in Roblox Studio,
+including root exports, lifecycle order, keyed hooks, identity-safe caching,
+service exposure, composed state signals, table rate limits, domain cleanup,
+cancellation, permissions, and compiled codec round trips. All source files are
+also syntax-checked with `luau-compile`, and the Rojo project is built to verify
+the published module tree.
 
 ---
 

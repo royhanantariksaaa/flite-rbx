@@ -9,11 +9,12 @@
 
 local Promise = require(game:GetService("ReplicatedStorage").Libraries.Promise)
 local HttpService = game:GetService("HttpService")
-local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
+local CodecPlan = require(script.Parent.Parent.Shared.CodecPlan)
 local FrameworkError = require(script.Parent.Parent.Shared.FrameworkError)
 local t = require(script.Parent.Parent.Shared.t)
 local ServiceProxy = require(script.Parent.ServiceProxy)
 local DomainBus = require(script.Parent.Parent.Shared.DomainBus)
+local BoundCall = require(script.Parent.Parent.Shared.BoundCall)
 
 local ClientDomainProxy = {}
 local CONTROL_SERVICE = "__FrameworkControl"
@@ -160,6 +161,7 @@ function ClientDomainProxy.new(
 	getLocalDomain: (string) -> any
 )
 	local proxy = {}
+	proxy._cleanupCallbacks = domainDef._cleanupCallbacks
 	local isRollingBack = false
 
 	local function makeMockSystem(rollbacks: { any })
@@ -267,12 +269,12 @@ function ClientDomainProxy.new(
 	end
 
 	for methodName, data in domainDef._exposedMethods do
-		proxy[methodName] = function(_, ...)
+		proxy[methodName] = function(...)
 			if isRollingBack then
 				return Promise.resolve(nil)
 			end
 
-			local args = table.pack(...)
+			local args = BoundCall.pack(proxy, ...)
 			local cancelToken = nil
 			if args.n > 0 and isCancelToken(args[args.n]) then
 				cancelToken = args[args.n]
@@ -330,7 +332,8 @@ function ClientDomainProxy.new(
 				end
 
 				if schemas then
-					local ok, buf, instArray = pcall(BufferCodec.serialize, schemas, table.unpack(args, 1, args.n))
+					local serializer = CodecPlan.getSerializer(schemas)
+					local ok, buf, instArray = pcall(serializer, table.unpack(args, 1, args.n))
 					if ok then
 						return methodEvent:InvokeServer(domainName .. "_Domain", methodName, metadata, buf, instArray)
 					end
@@ -379,7 +382,8 @@ function ClientDomainProxy.new(
 
 					if returnSchemas then
 						local packet = results[1]
-						local ok, decoded = pcall(BufferCodec.deserialize, returnSchemas, packet.buf, packet.inst)
+						local deserializer = CodecPlan.getDeserializer(returnSchemas)
+						local ok, decoded = pcall(deserializer, packet.buf, packet.inst)
 						if not ok then
 							return Promise.reject(FrameworkError.new(
 								FrameworkError.Codes.ValidationError,

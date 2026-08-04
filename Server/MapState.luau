@@ -11,8 +11,9 @@
 	Inherits FrameworkSignal: fire, fireClient, fireAllClients, connect, etc.
 ]=]
 
-local Players = game:GetService("Players")
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
+local PlayerStateRegistry = require(script.Parent.PlayerStateRegistry)
+local StateSignalFacade = require(script.Parent.StateSignalFacade)
 
 local NONE = newproxy(false)
 
@@ -50,28 +51,21 @@ function MapState.new(globalEvent: RemoteEvent, serviceName: string, fieldName: 
 	-- Hash table for non-Player keys
 	self._customKeys = {}
 
-	-- Register existing + future players
-	for _, player in Players:GetPlayers() do
-		self:_registerPlayer(player)
-	end
-
-	self._playerAdded = Players.PlayerAdded:Connect(function(player)
-		self:_registerPlayer(player)
-	end)
-
-	self._playerRemoving = Players.PlayerRemoving:Connect(function(player)
-		self:_unregisterPlayer(player)
-	end)
+	PlayerStateRegistry.register(self, true)
 
 	return self
 end
 
 function MapState:_registerPlayer(player: Player)
+	if self._playerSlots[player] then
+		return
+	end
+
 	local slot = self._slotCount + 1
 	self._slotCount = slot
 	self._playerSlots[player] = slot
 	self._slotPlayers[slot] = player
-	-- _playerValues[slot] stays nil = "not set" → returns default
+	-- A nil slot means "not set" and resolves to the default value.
 end
 
 function MapState:_unregisterPlayer(player: Player)
@@ -274,8 +268,7 @@ end
 -- Cleanup
 --[=[ Destroy the MapState. Cleans up connections, slots, and the inherited signal. ]=]
 function MapState:destroy()
-	self._playerAdded:Disconnect()
-	self._playerRemoving:Disconnect()
+	PlayerStateRegistry.unregister(self)
 	table.clear(self._playerSlots)
 	table.clear(self._slotPlayers)
 	table.clear(self._playerValues)
@@ -283,5 +276,7 @@ function MapState:destroy()
 	self._slotCount = 0
 	self._dispatcher:destroy()
 end
+
+StateSignalFacade.Compose(MapState)
 
 return MapState

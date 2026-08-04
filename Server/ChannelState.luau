@@ -18,6 +18,9 @@
 ]=]
 
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
+local PlayerStateRegistry = require(script.Parent.PlayerStateRegistry)
+local StateObserver = require(script.Parent.StateObserver)
+local StateSignalFacade = require(script.Parent.StateSignalFacade)
 
 local ChannelState = {}
 ChannelState.__index = ChannelState
@@ -36,11 +39,13 @@ function ChannelState.new(globalEvent: RemoteEvent, serviceName: string, fieldNa
 	self._value = default
 	self._subscribers = {} -- { [Player] = true }
 
-	self._playerRemoving = game:GetService("Players").PlayerRemoving:Connect(function(player)
-		self._subscribers[player] = nil
-	end)
+	PlayerStateRegistry.register(self, false)
 
 	return self
+end
+
+function ChannelState:_unregisterPlayer(player: Player)
+	self._subscribers[player] = nil
 end
 
 --[=[ Subscribe a player to receive updates for this state. Also sends them the current value immediately. ]=]
@@ -101,23 +106,16 @@ end
 
 --[=[ Like connect(), but fires immediately with the current value. ]=]
 function ChannelState:observe(callback: (any, any) -> ())
-	task.defer(callback, self._value, nil)
-	local connection = self._dispatcher:connect(function(value, oldValue)
-		callback(value, oldValue)
-	end)
-	return function()
-		connection:disconnect()
-	end
+	return StateObserver.connect(self._dispatcher, self._value, callback)
 end
 
 --[=[ Destroy the ChannelState. ]=]
 function ChannelState:destroy()
-	if self._playerRemoving then
-		self._playerRemoving:Disconnect()
-		self._playerRemoving = nil
-	end
+	PlayerStateRegistry.unregister(self)
 	table.clear(self._subscribers)
 	self._dispatcher:destroy()
 end
+
+StateSignalFacade.Compose(ChannelState)
 
 return ChannelState

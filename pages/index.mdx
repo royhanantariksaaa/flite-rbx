@@ -1,0 +1,97 @@
+---
+title: Flite Handbook
+description: Learn typed Roblox game architecture through guided chapters, request tracing, and exact API reference.
+hide_table_of_contents: true
+---
+
+import { LibraryHome } from "@site/src/components/docs/library-home"
+
+<LibraryHome
+  name="Flite"
+  strapline="Typed game architecture with server authority you can trace end to end."
+  introduction="Learn how services, controllers, domains, contracts, state, persistence, and lifecycle hooks cooperate across the Roblox client-server boundary."
+  demoMotion="/tutorials/flite-networked-coins.gif"
+  demoStill="/tutorials/flite-networked-coins.png"
+  demoDescription="A validated client proxy call crossing the network while coin state remains server authoritative."
+  project={{
+    eyebrow: "Complete game track / Layer 1 of 4",
+    title: "Build Crystal Run from the server outward.",
+    description: "Create the arena, authoritative round loop, validated ready flow, replicated score model, persistence, and multiplayer acceptance pass.",
+    href: "/docs/project-crystal-run",
+    action: "Build the game core",
+  }}
+  routeTitle="From startup graph to authoritative request"
+  routeDescription="Follow one feature across registration, transport, validation, state, and its client-facing result."
+  routes={[
+    {
+      number: "01",
+      label: "Read",
+      title: "Map the architecture",
+      description: "Place services, controllers, domains, and shared infrastructure.",
+      href: "/docs/intro",
+    },
+    {
+      number: "02",
+      label: "Build",
+      title: "Start both runtimes",
+      description: "Load modules, register a service, and call its typed client proxy.",
+      href: "/docs/getting-started",
+    },
+    {
+      number: "03",
+      label: "Tutorial",
+      title: "Build a coin service",
+      description: "Protect game state behind a validated server method and controller.",
+      href: "/docs/tutorial-networked-coins",
+    },
+    {
+      number: "04",
+      label: "Practice",
+      title: "Challenge the boundary",
+      description: "Trigger contract, policy, rule, rate-limit, state, and Promise outcomes.",
+      href: "/docs/playground",
+    },
+  ]}
+  modelTitle="Every request passes visible gates"
+  modelDescription="The client receives an ergonomic proxy, but contracts and policies stop invalid work before a server handler can change authoritative state."
+  modelSteps={[
+    {
+      eyebrow: "Proxy",
+      title: "Call a typed service",
+      description: "A controller requests an operation through the generated client-facing service surface.",
+    },
+    {
+      eyebrow: "Boundary",
+      title: "Validate before work",
+      description: "Contracts, permissions, rules, cancellation, and rate limits reject unsafe requests early.",
+    },
+    {
+      eyebrow: "Authority",
+      title: "Change server-owned state",
+      description: "The accepted handler updates one authoritative model and resolves a checked client result.",
+    },
+  ]}
+  threads={[
+    {
+      icon: "identity",
+      title: "Services and lifecycle",
+      description: "Dependencies, setup hooks, startup ordering, ownership, and teardown.",
+      href: "/docs/services",
+      action: "Map architecture",
+    },
+    {
+      icon: "code",
+      title: "Networking",
+      description: "Contracts, permissions, progress, cancellation, codecs, and request context.",
+      href: "/docs/networking",
+      action: "Protect boundaries",
+    },
+    {
+      icon: "book",
+      title: "API reference",
+      description: "Generated Flite, Service, Controller, Domain, and state signatures.",
+      href: "/api/Flite",
+      action: "Browse the API",
+    },
+  ]}
+/>

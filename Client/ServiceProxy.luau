@@ -8,9 +8,10 @@
 ]=]
 
 local ClientSignalProxy = require(script.Parent.ClientSignalProxy)
-local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
+local CodecPlan = require(script.Parent.Parent.Shared.CodecPlan)
 local t = require(script.Parent.Parent.Shared.t)
 local FrameworkError = require(script.Parent.Parent.Shared.FrameworkError)
+local BoundCall = require(script.Parent.Parent.Shared.BoundCall)
 local Promise = require(game:GetService("ReplicatedStorage").Libraries.Promise)
 local HttpService = game:GetService("HttpService")
 
@@ -268,8 +269,8 @@ function ServiceProxy.new(
 				warn(`[Framework] ServiceProxy "{serviceName}": unknown field "{methodName}" (possible typo)`)
 			end
 
-			local wrapped = function(_, ...)
-				local args = table.pack(...)
+			local wrapped = function(...)
+				local args = BoundCall.pack(proxy, ...)
 				local cancelToken = nil
 				if args.n > 0 and isCancelToken(args[args.n]) then
 					cancelToken = args[args.n]
@@ -327,7 +328,8 @@ function ServiceProxy.new(
 
 						if schemas and schemas ~= false then
 							local schemaDefs = schemas :: { any }
-							local buf, instArray = BufferCodec.serialize(schemaDefs, table.unpack(args, 1, args.n))
+							local serializer = CodecPlan.getSerializer(schemaDefs)
+							local buf, instArray = serializer(table.unpack(args, 1, args.n))
 							return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
 						end
 
@@ -363,7 +365,8 @@ function ServiceProxy.new(
 
 						if schemas and schemas ~= false then
 							local packet = resultOrError[1]
-							local ok, decoded = pcall(BufferCodec.deserialize, schemas, packet.buf, packet.inst)
+							local deserializer = CodecPlan.getDeserializer(schemas)
+							local ok, decoded = pcall(deserializer, packet.buf, packet.inst)
 							if ok then
 								resultOrError = decoded
 							else
