@@ -178,3 +178,5 @@ check(values[1] == 42.5 and values[2] == "codec" and values[3] == true,
 	"compiled codec should round-trip values")
 
 print(`[Flite RuntimeSmoke] PASS ({checks} checks)`)
+
+return true
