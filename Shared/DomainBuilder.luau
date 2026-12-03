@@ -30,17 +30,17 @@ function DomainBuilder.build(name: string, getDomainFn: (string) -> any, setupFn
 	}
 	
 	--[=[
-		Declare a dependency on another Domain.
+		Declare a dependency on another shared unit.
 	]=]
-	function context:useDependency(domainName: string)
-		if not table.find(self._dependencies, domainName) then
-			table.insert(self._dependencies, domainName)
+	function context:useShared(sharedName: string)
+		if not table.find(self._dependencies, sharedName) then
+			table.insert(self._dependencies, sharedName)
 		end
 
 		return DependencyProxy.create(
-			domainName,
+			sharedName,
 			getDomainFn,
-			`[Framework] Domain Dependency "{domainName}" could not be resolved.`
+			`[Framework] Shared dependency "{sharedName}" could not be resolved.`
 		)
 	end
 	

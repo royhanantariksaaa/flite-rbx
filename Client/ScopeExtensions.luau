@@ -4,7 +4,7 @@
 	@within Flite
 
 	ScopeExtensions
-	Adds composable hooks to a Weave scope for use inside Framework.createController.
+	Adds composable hooks to a Weave scope for use inside Flite.client.
 	All connections are automatically cleaned up when the scope is destroyed
 	via scope:OnDestroy().
 

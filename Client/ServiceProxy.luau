@@ -4,7 +4,7 @@
 	@within Flite
 
 	ServiceProxy
-	Client-side proxy returned by scope:useService().
+	Client-side proxy returned by scope:use().
 ]=]
 
 local ClientSignalProxy = require(script.Parent.ClientSignalProxy)

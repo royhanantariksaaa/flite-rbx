@@ -99,7 +99,7 @@ function ServiceBuilder.build(
 		onHeartbeatFixed = true,
 		useMiddleware = true,
 		expose = true,
-		useDependency = true,
+		use = true,
 	}
 
 	local function validateFieldName(nameStr: string)
@@ -137,35 +137,54 @@ function ServiceBuilder.build(
 	end
 
 	--[=[
-		Exposes service methods to clients.
+		Exposes server methods to clients.
+		Supports:
+		- `self:expose("methodName", config?, fn?)`
+		- `self:expose("methodName", fn)`
+		- `self:expose({ "methodA", "methodB" }, config?)`
 		@param nameOrTable Method name or method-name list.
-		@param config Optional exposure config.
+		@param configOrFn Optional exposure config or inline handler function.
+		@param fn Optional inline handler function when config is provided.
 	]=]
-	function context:expose(nameOrTable: string | { string }, config: any?)
-		local conf = config or {}
+	function context:expose(nameOrTable: string | { string }, configOrFn: any?, fn: any?)
+		local conf: any
+		local handler: any
+
+		if type(configOrFn) == "function" then
+			conf = {}
+			handler = configOrFn
+		else
+			conf = configOrFn or {}
+			handler = fn
+		end
+
 		if type(nameOrTable) == "table" then
 			for _, methodName in nameOrTable do
 				self._exposedMethods[methodName] = conf
 			end
 		else
-			self._exposedMethods[nameOrTable :: string] = conf
+			local methodName = nameOrTable :: string
+			self._exposedMethods[methodName] = conf
+			if type(handler) == "function" then
+				self[methodName] = handler
+			end
 		end
 	end
 
 --[=[
-	Declares and resolves a dependency on another service.
-	@param serviceName serviceName: string
+	Declares and resolves a dependency on another server or shared unit.
+	@param unitName unitName: string
 	@return any
 ]=]
-	function context:useDependency(serviceName: string)
-		if not table.find(self._dependencies, serviceName) then
-			table.insert(self._dependencies, serviceName)
+	function context:use(unitName: string)
+		if not table.find(self._dependencies, unitName) then
+			table.insert(self._dependencies, unitName)
 		end
 
 		return DependencyProxy.create(
-			serviceName,
+			unitName,
 			getServiceFn,
-			`[Framework] Dependency "{serviceName}" could not be resolved.`
+			`[Framework] Dependency "{unitName}" could not be resolved.`
 		)
 	end
 

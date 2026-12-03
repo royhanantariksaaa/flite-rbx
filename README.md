@@ -4,10 +4,14 @@ A composable hooks-based game framework for Roblox, built on
 [Weave](https://github.com/royhanantariksaaa/weave-rbx) and
 [Echo](https://github.com/royhanantariksaaa/echo-rbx).
 
-Flite helps you structure Roblox games using **Services** (server logic),
-**Controllers** (client logic), and **Domains** (shared logic) — with reactive
-state replication, typed network contracts, permission policies, DataStore
-persistence, and structured error handling.
+Flite is an **architecture-agnostic**, composable hooks-based game framework for
+Roblox, built on [Weave](https://github.com/royhanantariksaaa/weave-rbx) and
+[Echo](https://github.com/royhanantariksaaa/echo-rbx).
+
+Instead of locking you into one folder pattern, Flite separates code strictly by
+runtime boundary — **`Flite.server`** (server authority), **`Flite.client`**
+(client UI/input), and **`Flite.shared`** (shared optimistic logic) — so it works
+equally well with Feature-First, Service-Controller, ECS, or custom layouts.
 
 Inspired by Express-style architecture and Knit, but with fine-grained
 reactivity powered by Weave's signal engine.
@@ -73,7 +77,7 @@ A complete server + client example: a coin system with replication.
 -- ServerScriptService/Services/CoinService.luau
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-return Flite.createService("CoinService", function(self)
+return Flite.server("Coins", function(self)
     -- Per-player replicated state (auto-syncs to each client)
     local coins = self:useMapState("coins", 0)
 
@@ -93,17 +97,17 @@ return Flite.createService("CoinService", function(self)
 end)
 ```
 
-**Client** — define a controller that reads state and calls methods:
+**Client** — define a client unit that reads state and calls methods:
 
 ```lua
--- StarterPlayerScripts/Controllers/HUDController.luau
+-- StarterPlayerScripts/HUD.luau
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-return Flite.createController("HUDController", function(self)
-    local coinService = self:useService("CoinService")
+return Flite.client("HUD", function(self)
+    local coinsUnit = self:use("Coins")
 
     -- Reactive state that auto-updates from server replication
-    local coins = self:useServiceState("CoinService", "coins")
+    local coins = self:useState("Coins", "coins")
 
     self:onStart(function()
         print("Starting coins:", coins:Get())
@@ -115,7 +119,7 @@ return Flite.createController("HUDController", function(self)
         end)
 
         -- Call the exposed server method (returns a Promise)
-        coinService.addCoins(50):andThen(function(newTotal)
+        coinsUnit.addCoins(50):andThen(function(newTotal)
             print("Total coins:", newTotal)
         end)
     end)
@@ -189,10 +193,10 @@ Communication flows through a single set of remotes in
 
 ## Services
 
-Services are the server-side authority. Define them with `Flite.createService`:
+Server units are the server-side authority. Define them with `Flite.server`:
 
 ```lua
-Flite.createService("MatchService", function(self)
+Flite.server("MatchService", function(self)
     local phase = self:useValueState("phase", "waiting")  -- global replicated state
     local scores = self:useMapState("scores", 0)          -- per-player state
 
@@ -256,7 +260,7 @@ end)
 |------|-------------|
 | `useMiddleware(fn)` | Global middleware: `(Player, methodName, ...args) -> boolean` |
 | `expose(method, config?, fn?)` | Expose a remoted method (see below) |
-| `useDependency(serviceName)` | Access another service or domain |
+| `use(unitName)` | Access another server or shared unit |
 | `useRateLimit(key, limit, windowMs)` | Per-player rate limiter factory |
 | `useTransaction(state)` | Guarded transactional update helper |
 | `usePersistent(store, fields?)` | Enable DataStore persistence (see below) |
@@ -291,7 +295,7 @@ end)
 On the client:
 
 ```lua
-local inventory = self:useService("InventoryService")
+local inventory = self:use("InventoryService")
 
 inventory.transferCoins(targetPlayer, 50)
     :andThen(function(success) print("Transfer complete") end)
@@ -325,7 +329,7 @@ notify:fireAll("everywhere")              -- server + all clients
 notify:fireClientAndLocal(player, "hi")   -- one client + server
 
 -- Client: listen
-local notifService = self:useService("NotificationService")
+local notifService = self:use("NotificationService")
 notifService.Notify:connect(function(message)
     print("Got notified:", message)
 end)
@@ -342,7 +346,7 @@ Controllers are the client-side logic layer. Each controller receives a
 **Weave scope** extended with Flite hooks:
 
 ```lua
-Flite.createController("UIController", function(self)
+Flite.client("UIController", function(self)
     local playerGui = self:getPlayerGui()
     local Weave = require(ReplicatedStorage.Libraries.Weave)
 
@@ -353,8 +357,8 @@ Flite.createController("UIController", function(self)
     self:onStart(function()
         -- Mount reactive UI
         Weave.mount(playerGui, "MainUI", function(scope)
-            local menuService = self:useService("MenuService")
-            local visible = self:useServiceState("MenuService", "isOpen")
+            local menuService = self:use("MenuService")
+            local visible = self:useState("MenuService", "isOpen")
 
             return scope:Frame {
                 Visible = visible,
@@ -373,10 +377,10 @@ end)
 
 | Hook | Signature | Description |
 |------|-----------|-------------|
-| `useController(name)` | `(string) -> Controller` | Access another controller. |
-| `useService(name)` | `(string) -> ServiceProxy` | Access a server service's proxy. |
-| `useServiceState(svc, field, cb?)` | `(string, string, fn?) -> State` | Bind to a replicated server state. |
-| `useDomain(name)` | `(string) -> DomainProxy` | Access a shared domain. |
+| `useClient(name)` | `(string) -> Client` | Access another client unit. |
+| `use(name)` | `(string) -> ServerProxy` | Access a server unit's proxy. |
+| `useState(target, field, cb?)` | `(string, string, fn?) -> State` | Bind to a replicated server state. |
+| `useShared(name)` | `(string) -> SharedProxy` | Access a shared unit. |
 | `useSound(id, props?)` | `(number, table?) -> {play, stop}` | Play a sound parented to camera. |
 | `getPlayerGui(timeout?)` | `(number?) -> PlayerGui?` | Resolve PlayerGui safely. |
 | `useKey(keyCode, onDown?, onUp?)` | `(Enum.KeyCode, fn?, fn?)` | Lazy keyboard binding. |
@@ -404,9 +408,9 @@ enable optimistic local prediction with automatic rollback.
 
 ```lua
 -- Shared/Domains/MovementDomain.luau
-return Flite.createDomain("MovementDomain", function(self)
+return Flite.shared("MovementDomain", function(self)
     -- Depend on other domains (not services)
-    local physics = self:useDependency("PhysicsDomain")
+    local physics = self:useShared("PhysicsDomain")
 
     -- Expose a method callable from both sides
     self:expose("move", {
@@ -437,7 +441,7 @@ predicted state changes automatically.
 
 ```lua
 -- Client controller
-local movement = self:useDomain("MovementDomain")
+local movement = self:useShared("MovementDomain")
 movement.move(Vector3.new(0, 0, -5))  -- predicted locally, confirmed by server
 ```
 
@@ -574,7 +578,7 @@ Mark a service as persistent and Flite auto-saves/restores MapState fields:
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 local DataStoreWrapper = require(ReplicatedStorage.Libraries.Flite.Server.DataStoreWrapper)
 
-Flite.createService("InventoryService", function(self)
+Flite.server("InventoryService", function(self)
     local slots = self:useMapState("slots", {})
     local coins = self:useMapState("coins", 0)
 
@@ -727,9 +731,9 @@ all of Weave's reactive primitives — `Value`, `Computed`, `Spring`, `Tween`,
 inside controllers:
 
 ```lua
-Flite.createController("ShopController", function(self)
-    local shopService = self:useService("ShopService")
-    local items = self:useServiceState("ShopService", "items")
+Flite.client("ShopController", function(self)
+    local shopService = self:use("ShopService")
+    local items = self:useState("ShopService", "items")
 
     self:onStart(function()
         local Weave = require(ReplicatedStorage.Libraries.Weave)

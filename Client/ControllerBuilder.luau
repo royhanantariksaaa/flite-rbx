@@ -39,34 +39,34 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 	-- Initialize dependency tracker for Framework topological sorting
 	scope._dependencies = {}
 	
-	function scope:useController(controllerName: string)
-		if not table.find(scope._dependencies, controllerName) then
-			table.insert(scope._dependencies, controllerName)
+	function scope:useClient(clientName: string)
+		if not table.find(scope._dependencies, clientName) then
+			table.insert(scope._dependencies, clientName)
 		end
 
 		return DependencyProxy.create(
-			controllerName,
+			clientName,
 			getControllerFn,
-			`[Framework] Controller "{controllerName}" not found`
+			`[Framework] Client unit "{clientName}" not found`
 		)
 	end
 
-	-- Retrieve server-proxied services (lazy require to avoid cyclical deps)
-	function scope:useService(serviceName: string)
+	-- Retrieve server-proxied units (lazy require to avoid cyclical deps)
+	function scope:use(serverName: string)
 		return DependencyProxy.create(
-			serviceName,
+			serverName,
 			getServiceFn,
-			`[Framework] Service "{serviceName}" not found`
+			`[Framework] Server unit "{serverName}" not found`
 		)
 	end
 
-	function scope:useServiceState(serviceRef: string | any, fieldName: string, callback: ((any, any) -> ())?)
-		local serviceName = if type(serviceRef) == "string" then serviceRef else "<service>"
-		local service = if type(serviceRef) == "string" then scope:useService(serviceRef) else serviceRef
-		local state = service[fieldName]
+	function scope:useState(serverRef: string | any, fieldName: string, callback: ((any, any) -> ())?)
+		local serverName = if type(serverRef) == "string" then serverRef else "<server>"
+		local serverUnit = if type(serverRef) == "string" then scope:use(serverRef) else serverRef
+		local state = serverUnit[fieldName]
 
 		if type(state) ~= "table" or type(state.Get) ~= "function" then
-			error(`[Framework] Service field "{serviceName}.{fieldName}" is not reactive state.`)
+			error(`[Framework] Server field "{serverName}.{fieldName}" is not reactive state.`)
 		end
 
 		if type(callback) == "function" then
@@ -76,12 +76,12 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 		return state
 	end
 
-	-- Retrieve shared domains
-	function scope:useDomain(domainName: string)
+	-- Retrieve shared units
+	function scope:useShared(sharedName: string)
 		return DependencyProxy.create(
-			domainName,
+			sharedName,
 			getDomainFn,
-			`[Framework] Domain "{domainName}" not found`
+			`[Framework] Shared unit "{sharedName}" not found`
 		)
 	end
 
@@ -105,10 +105,10 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 	setupFn(scope)
 	
 	-- Cleanup builder methods from scope to prevent pollution
-	scope.useController = nil
-	scope.useService = nil
-	scope.useServiceState = nil
-	scope.useDomain = nil
+	scope.useClient = nil
+	scope.use = nil
+	scope.useState = nil
+	scope.useShared = nil
 	
 	-- Build the controller structure the framework relies on
 	local controller = {
