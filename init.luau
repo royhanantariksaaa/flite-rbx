@@ -1118,7 +1118,7 @@ end
 	@param setupFn -- Callback receiving the server context.
 	@return Server
 ]=]
-function Framework.server<T...>(name: string, setupFn: (server: Server) -> ()): Server
+function Framework.server(name: string, setupFn: (server: any) -> ()): Server
 	if not RunService:IsServer() then
 		error("[Framework] Flite.server can only be called on the server.")
 	end
@@ -1154,7 +1154,7 @@ end
 	@param setupFn -- Callback receiving the client context.
 	@return Client
 ]=]
-function Framework.client(name: string, setupFn: (client: Client) -> ()): Client
+function Framework.client(name: string, setupFn: (client: any) -> ()): Client
 	if RunService:IsServer() then
 		error("[Framework] Flite.client can only be called on the client.")
 	end
@@ -1181,7 +1181,7 @@ end
 	@param setupFn -- Callback receiving the shared context.
 	@return Shared
 ]=]
-function Framework.shared(name: string, setupFn: (sharedUnit: Shared) -> ()): Shared
+function Framework.shared(name: string, setupFn: (sharedUnit: any) -> ()): Shared
 	if domains[name] then
 		error(`[Framework] Shared unit "{name}" already exists.`)
 	end
