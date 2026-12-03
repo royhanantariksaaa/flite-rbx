@@ -268,8 +268,13 @@ function ServiceProxy.new(
 				warn(`[Framework] ServiceProxy "{serviceName}": unknown field "{methodName}" (possible typo)`)
 			end
 
-			local wrapped = function(_, ...)
-				local args = table.pack(...)
+			local wrapped = function(...)
+				local args
+				if select("#", ...) > 0 and select(1, ...) == proxy then
+					args = table.pack(select(2, ...))
+				else
+					args = table.pack(...)
+				end
 				local cancelToken = nil
 				if args.n > 0 and isCancelToken(args[args.n]) then
 					cancelToken = args[args.n]
