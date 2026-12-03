@@ -375,7 +375,7 @@ export type GlobalValueState<V> = {
 	end)
 	```
 ]=]
-export type Server = {
+export type ServerBase = {
 	--[=[
 		The name of this service.
 	]=]
@@ -389,7 +389,7 @@ export type Server = {
 		self:useMapState({ coins = 0, level = 1 })
 		```
 	]=]
-	useMapState: ((self: Server, name: string, defaultValue: any?) -> MapState<any>) & ((self: Server, states: { [string]: any }, defaultValue: any?) -> { [string]: MapState<any> }),
+	useMapState: ((self: any, name: string, defaultValue: any?) -> MapState<any>) & ((self: any, states: { [string]: any }, defaultValue: any?) -> { [string]: MapState<any> }),
 	--[=[
 		Create global reactive state (scalar). One value shared across all clients.
 
@@ -398,7 +398,7 @@ export type Server = {
 		self:useValueState({ score = 0, timer = 0 })
 		```
 	]=]
-	useValueState: ((self: Server, name: string, defaultValue: any?) -> ValueState<any>) & ((self: Server, states: { [string]: any }, defaultValue: any?) -> { [string]: ValueState<any> }),
+	useValueState: ((self: any, name: string, defaultValue: any?) -> ValueState<any>) & ((self: any, states: { [string]: any }, defaultValue: any?) -> { [string]: ValueState<any> }),
 	--[=[
 		Create targeted reactive state. Only subscribed players receive updates.
 
@@ -406,7 +406,7 @@ export type Server = {
 		self:useChannelState("inventory")
 		```
 	]=]
-	useChannelState: ((self: Server, name: string, defaultValue: any?) -> ChannelState<any>) & ((self: Server, states: { [string]: any }, defaultValue: any?) -> { [string]: ChannelState<any> }),
+	useChannelState: ((self: any, name: string, defaultValue: any?) -> ChannelState<any>) & ((self: any, states: { [string]: any }, defaultValue: any?) -> { [string]: ChannelState<any> }),
 	--[=[
 		Create a computed state derived from other state objects.
 		Set `options.replicate = true` to replicate the computed value to clients.
@@ -417,7 +417,7 @@ export type Server = {
 		end, { replicate = true })
 		```
 	]=]
-	useComputedState: (self: Server, name: string, dependencies: { any }, computeFn: (...any) -> any, options: { replicate: boolean? }?) -> ComputedState<any>,
+	useComputedState: (self: any, name: string, dependencies: { any }, computeFn: (...any) -> any, options: { replicate: boolean? }?) -> ComputedState<any>,
 	--[=[
 		Create cross-server synchronized state using MemoryStoreService + MessagingService.
 
@@ -425,7 +425,7 @@ export type Server = {
 		self:useGlobalValue("globalLeaderboard")
 		```
 	]=]
-	useGlobalValue: (self: Server, name: string, defaultValue: any?) -> GlobalValueState<any>,
+	useGlobalValue: (self: any, name: string, defaultValue: any?) -> GlobalValueState<any>,
 	--[=[
 		Create a reliable signal for server-client and server-server events.
 		Optionally pass schemas for compressed network transmission.
@@ -435,7 +435,7 @@ export type Server = {
 		self:useSignal({ "playerDied", "playerJoined" })
 		```
 	]=]
-	useSignal: ((self: Server, name: string, schema: { any }?) -> Signal) & ((self: Server, names: { string }, schema: { any }?) -> { [string]: Signal }),
+	useSignal: ((self: any, name: string, schema: { any }?) -> Signal) & ((self: any, names: { string }, schema: { any }?) -> { [string]: Signal }),
 	--[=[
 		Create an unreliable signal (uses UnreliableRemoteEvent). Faster but may drop packets.
 		Best for high-frequency events like position updates.
@@ -444,7 +444,7 @@ export type Server = {
 		self:useUnreliableSignal("positionUpdate")
 		```
 	]=]
-	useUnreliableSignal: ((self: Server, name: string, schema: { any }?) -> Signal) & ((self: Server, names: { string }, schema: { any }?) -> { [string]: Signal }),
+	useUnreliableSignal: ((self: any, name: string, schema: { any }?) -> Signal) & ((self: any, names: { string }, schema: { any }?) -> { [string]: Signal }),
 	--[=[
 		Create a global signal shared across all services. Useful for cross-service communication.
 
@@ -452,44 +452,44 @@ export type Server = {
 		self:useGlobalSignal("serverAnnouncement")
 		```
 	]=]
-	useGlobalSignal: (self: Server, name: string) -> { fire: (self: any, ...any) -> (), connect: (self: any, callback: (...any) -> ()) -> RBXScriptConnection },
+	useGlobalSignal: (self: any, name: string) -> { fire: (self: any, ...any) -> (), connect: (self: any, callback: (...any) -> ()) -> RBXScriptConnection },
 	--[=[
 		Register an init callback. Runs once when the service is initialized (before start).
 	]=]
-	onInit: (self: Server, callback: () -> ()) -> (),
+	onInit: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a callback that runs before the server shuts down.
 	]=]
-	beforeServerShutdown: (self: Server, callback: (reason: string?) -> ()) -> (),
+	beforeServerShutdown: (self: any, callback: (reason: string?) -> ()) -> (),
 	--[=[
 		Register a start callback. Runs once after init, when all services are ready.
 	]=]
-	onStart: (self: Server, callback: () -> ()) -> (),
+	onStart: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a stop callback. Runs when the service is stopped/destroyed.
 	]=]
-	onStop: (self: Server, callback: () -> ()) -> (),
+	onStop: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a callback for when a player joins the game.
 	]=]
-	onPlayerAdded: (self: Server, callback: (player: Player) -> ()) -> (),
+	onPlayerAdded: (self: any, callback: (player: Player) -> ()) -> (),
 	--[=[
 		Register a callback for when a player leaves the game.
 	]=]
-	onPlayerRemoving: (self: Server, callback: (player: Player) -> ()) -> (),
+	onPlayerRemoving: (self: any, callback: (player: Player) -> ()) -> (),
 	--[=[
 		Register a callback for when a player's character spawns.
 	]=]
-	onPlayerSpawned: (self: Server, callback: (player: Player, character: Model) -> ()) -> (),
+	onPlayerSpawned: (self: any, callback: (player: Player, character: Model) -> ()) -> (),
 	--[=[
 		Register a callback for when a player's character is removed.
 	]=]
-	onPlayerDespawned: (self: Server, callback: (player: Player, character: Model) -> ()) -> (),
+	onPlayerDespawned: (self: any, callback: (player: Player, character: Model) -> ()) -> (),
 	--[=[
 		Register a callback that runs every frame (RunService.Heartbeat).
 	]=]
-	onHeartbeat: (self: Server, callback: (deltaTime: number) -> ()) -> (),
-	onHeartbeatFixed: (self: Server, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
+	onHeartbeat: (self: any, callback: (deltaTime: number) -> ()) -> (),
+	onHeartbeatFixed: (self: any, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
 	--[=[
 		Wire up persistent storage for state fields.
 		If no fields specified, all state fields are persisted.
@@ -498,15 +498,15 @@ export type Server = {
 		self:usePersistent(DataStoreService, { "playerPlots", "coins" })
 		```
 	]=]
-	usePersistent: (self: Server, dataStoreService: any, fields: { string }?) -> (),
+	usePersistent: (self: any, dataStoreService: any, fields: { string }?) -> (),
 	--[=[
 		Register a callback for when a player's data is loaded and ready.
 	]=]
-	onPlayerReady: (self: Server, callback: (profile: any, player: Player, data: { [string]: any }) -> ()) -> (),
+	onPlayerReady: (self: any, callback: (profile: any, player: Player, data: { [string]: any }) -> ()) -> (),
 	--[=[
 		Register a callback for when a player's session ends (leave or server shutdown).
 	]=]
-	onPlayerSessionEnd: (self: Server, callback: (profile: any, player: Player, data: { [string]: any }, reason: string?) -> ()) -> (),
+	onPlayerSessionEnd: (self: any, callback: (profile: any, player: Player, data: { [string]: any }, reason: string?) -> ()) -> (),
 	--[=[
 		Register middleware for exposed methods. Return `true` to allow, `false` to block.
 
@@ -516,7 +516,7 @@ export type Server = {
 		end)
 		```
 	]=]
-	useMiddleware: (self: Server, callback: (player: Player, method: string, ...any) -> boolean) -> (),
+	useMiddleware: (self: any, callback: (player: Player, method: string, ...any) -> boolean) -> (),
 	--[=[
 		Expose methods that clients can call remotely.
 
@@ -528,120 +528,108 @@ export type Server = {
 		end)
 		```
 	]=]
-	expose: (self: Server, method: string | { string }, configOrFn: any?, fn: any?) -> (),
-	--[=[
-		Declare a dependency on another server unit. Returns a proxy to that server unit.
-
-		```lua
-		local Inventory = self:useServer("Inventory")
-		```
-	]=]
-	useServer: (self: Server, serverName: string) -> any,
-	--[=[
-		Resolve a shared unit by name.
-
-		```lua
-		local Combat = self:useShared("Combat")
-		```
-	]=]
-	useShared: (self: Server, sharedName: string) -> any,
+	expose: (self: any, method: string | { string }, configOrFn: any?, fn: any?) -> (),
 	--[=[
 		Schedule a function to run after a delay.
 	]=]
-	useTimeout: (self: Server, fn: () -> (), delayMs: number) -> thread,
+	useTimeout: (self: any, fn: () -> (), delayMs: number) -> thread,
 	--[=[
 		Schedule a function to run repeatedly at an interval.
 	]=]
-	useInterval: (self: Server, fn: () -> (), intervalMs: number) -> thread,
+	useInterval: (self: any, fn: () -> (), intervalMs: number) -> thread,
 	--[=[
 		Create and manage a Tween.
 	]=]
-	useTween: (self: Server, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
+	useTween: (self: any, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
 	--[=[
 		Debounce a function call.
 	]=]
-	useDebounce: <T...>(self: Server, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
+	useDebounce: <T...>(self: any, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
 	--[=[
 		Throttle a function call.
 	]=]
-	useThrottle: <T...>(self: Server, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
+	useThrottle: <T...>(self: any, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
 	--[=[
 		Create a mutable ref object.
 	]=]
-	useRef: <T>(self: Server, initialValue: T?) -> { current: T? },
+	useRef: <T>(self: any, initialValue: T?) -> { current: T? },
 	--[=[
 		Memoize a computation based on dependencies.
 	]=]
-	useMemo: <T>(self: Server, fn: () -> T, dependencies: {any}) -> () -> T,
+	useMemo: <T>(self: any, fn: () -> T, dependencies: {any}) -> () -> T,
 	--[=[
 		Run side effects when dependencies change.
 	]=]
-	useEffect: (self: Server, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
+	useEffect: (self: any, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
 	--[=[
 		Batch multiple updates together.
 	]=]
-	useBatch: (self: Server, waitMs: number) -> ((() -> ()) -> ()),
+	useBatch: (self: any, waitMs: number) -> ((() -> ()) -> ()),
 	--[=[
 		Create a rollback state for temporary changes.
 	]=]
-	useRollback: (self: Server, state: any, restoreValue: any) -> (() -> ()),
+	useRollback: (self: any, state: any, restoreValue: any) -> (() -> ()),
 	--[=[
 		Create a spring animation.
 	]=]
-	useSpring: (self: Server, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
+	useSpring: (self: any, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
 	--[=[
 		Create a cached resolver with TTL.
 	]=]
-	useCache: (self: Server, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
+	useCache: (self: any, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
 	--[=[
 		Run a function only once per key.
 	]=]
-	useOnce: (self: Server, key: string, fn: () -> ()) -> (() -> ()),
+	useOnce: (self: any, key: string, fn: () -> ()) -> (() -> ()),
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Server, value: any) -> any,
+	usePrevious: (self: any, value: any) -> any,
 	--[=[
 		Create a raycast function.
 	]=]
-	useRaycast: (self: Server, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useRaycast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a blockcast function.
 	]=]
-	useBlockcast: (self: Server, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBlockcast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a shapecast function.
 	]=]
-	useShapecast: (self: Server, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useShapecast: (self: any, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a spherecast function.
 	]=]
-	useSpherecast: (self: Server, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useSpherecast: (self: any, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a boxcast function.
 	]=]
-	useBoxcast: (self: Server, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBoxcast: (self: any, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a touch detection function that fires on both enter and exit.
 	]=]
-	useTouched: (self: Server, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
+	useTouched: (self: any, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
 	--[=[
 		Observe instances with a specific tag.
 	]=]
-	observeTag: (self: Server, tag: string, callback: (instance: Instance, isTagged: boolean) -> ()) -> (),
+	observeTag: (self: any, tag: string, callback: (instance: Instance, isTagged: boolean) -> ()) -> (),
 	--[=[
 		Observe tagged instances with separate add/remove callbacks.
 	]=]
-	useTagged: (self: Server, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
+	useTagged: (self: any, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
 	--[=[
 		Get all instances with a specific tag.
 	]=]
-	getTagged: (self: Server, tag: string) -> {Instance},
+	getTagged: (self: any, tag: string) -> {Instance},
 	--[=[
 		Check if an instance has a specific tag.
 	]=]
-	hasTag: (self: Server, instance: Instance, tag: string) -> boolean,
-	-- Allow custom user-defined methods and fields
+	hasTag: (self: any, instance: Instance, tag: string) -> boolean,
+}
+
+export type Server = ServerBase & {
+	useServer: (self: any, serverName: string) -> any,
+	useShared: (self: any, sharedName: string) -> any,
 	[string]: any,
 }
 
@@ -660,7 +648,7 @@ export type Server = {
 	end)
 	```
 ]=]
-export type Client = {
+export type ClientBase = {
 	--[=[
 		The name of this client unit.
 	]=]
@@ -672,64 +660,33 @@ export type Client = {
 	--[=[
 		Safely resolve the player's PlayerGui, optionally waiting with a timeout.
 	]=]
-	getPlayerGui: (self: Client, timeout: number?) -> PlayerGui?,
+	getPlayerGui: (self: any, timeout: number?) -> PlayerGui?,
 	--[=[
-		Declare a dependency on another client unit. Returns a proxy.
-
-		```lua
-		local UI = self:useClient("UI")
-		```
+		Observe a Weave/Flite reactive state and run a callback when it changes.
 	]=]
-	useClient: (self: Client, clientName: string) -> any,
-	--[=[
-		Declare a dependency on a server unit. Returns a client-side proxy.
-		Calling methods on the proxy invokes the server remotely.
-
-		```lua
-		local Plots = self:useServer("Plots")
-		```
-	]=]
-	useServer: (self: Client, serverName: string) -> any,
-	--[=[
-		Observe reactive state from a server unit. Pass a server unit name or proxy, a field name, and an optional change callback.
-
-		```lua
-		self:useState("Plots", "playerPlots", function(newVal, oldVal)
-			print("Plots changed!")
-		end)
-		```
-	]=]
-	useState: (self: Client, target: string | any, field: string, callback: ((newValue: any, oldValue: any) -> ())?) -> any,
-	--[=[
-		Declare a dependency on a shared unit. Returns a proxy.
-
-		```lua
-		local Combat = self:useShared("Combat")
-		```
-	]=]
-	useShared: (self: Client, sharedName: string) -> any,
+	Observe: (self: any, state: any, callback: (newValue: any, oldValue: any?) -> ()) -> () -> (),
 	--[=[
 		Register an init callback. Runs once when the controller is initialized.
 	]=]
-	onInit: (self: Client, callback: () -> ()) -> (),
+	onInit: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a start callback. Runs once when the controller starts.
 	]=]
-	onStart: (self: Client, callback: () -> ()) -> (),
+	onStart: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a stop callback. Runs when the controller is stopped.
 	]=]
-	onStop: (self: Client, callback: () -> ()) -> (),
+	onStop: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Register a callback that runs every frame (RunService.Heartbeat).
 	]=]
-	onHeartbeat: (self: Client, callback: (deltaTime: number) -> ()) -> (),
-	onHeartbeatFixed: (self: Client, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
+	onHeartbeat: (self: any, callback: (deltaTime: number) -> ()) -> (),
+	onHeartbeatFixed: (self: any, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
 	--[=[
 		Register a callback that runs every RenderStepped frame. Use for UI/camera updates.
 	]=]
-	onRenderStepped: (self: Client, callback: (deltaTime: number) -> ()) -> (),
-	onRenderSteppedFixed: (self: Client, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
+	onRenderStepped: (self: any, callback: (deltaTime: number) -> ()) -> (),
+	onRenderSteppedFixed: (self: any, fixedDeltaTime: number, callback: (deltaTime: number) -> ()) -> (),
 	--[=[
 		Bind a keyboard key. Automatically cleaned up when the controller is destroyed.
 
@@ -737,7 +694,7 @@ export type Client = {
 		self:useKey(Enum.KeyCode.E, function() print("E pressed") end)
 		```
 	]=]
-	useKey: (self: Client, key: Enum.KeyCode, onPressed: (() -> ())?, onReleased: (() -> ())?) -> (),
+	useKey: (self: any, key: Enum.KeyCode, onPressed: (() -> ())?, onReleased: (() -> ())?) -> (),
 	--[=[
 		Bind a gamepad button. Automatically cleaned up when the controller is destroyed.
 
@@ -745,11 +702,11 @@ export type Client = {
 		self:useButton(Enum.KeyCode.ButtonA, function() print("A pressed") end)
 		```
 	]=]
-	useButton: (self: Client, button: Enum.KeyCode, onPressed: (() -> ())?, onReleased: (() -> ())?) -> (),
+	useButton: (self: any, button: Enum.KeyCode, onPressed: (() -> ())?, onReleased: (() -> ())?) -> (),
 	--[=[
 		Observe instances with a specific CollectionService tag. Callback fires for both add and remove.
 	]=]
-	observeTag: (self: Client, tag: string, callback: (instance: Instance, isAdded: boolean) -> ()) -> (),
+	observeTag: (self: any, tag: string, callback: (instance: Instance, isAdded: boolean) -> ()) -> (),
 	--[=[
 		Observe tagged instances with separate add/remove callbacks.
 
@@ -757,120 +714,126 @@ export type Client = {
 		self:useTagged("Enemy", function(inst) print("added") end, function(inst) print("removed") end)
 		```
 	]=]
-	useTagged: (self: Client, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
+	useTagged: (self: any, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
 	--[=[
 		Observe a specific player's character. onAdded fires on spawn, onRemoving fires before removal.
 	]=]
-	useCharacter: (self: Client, player: Player, onAdded: (character: Model, player: Player) -> (), onRemoving: ((character: Model, player: Player) -> ())?) -> (),
+	useCharacter: (self: any, player: Player, onAdded: (character: Model, player: Player) -> (), onRemoving: ((character: Model, player: Player) -> ())?) -> (),
 	--[=[
 		Observe the LocalPlayer's character. onAdded fires on spawn, onRemoving fires before removal.
 	]=]
-	useLocalCharacter: (self: Client, onAdded: (character: Model, player: Player) -> (), onRemoving: ((character: Model, player: Player) -> ())?) -> (),
+	useLocalCharacter: (self: any, onAdded: (character: Model, player: Player) -> (), onRemoving: ((character: Model, player: Player) -> ())?) -> (),
 	--[=[
 		Observe player join/leave events. Callback fires immediately and on each change.
 	]=]
-	usePlayers: (self: Client, callback: () -> ()) -> (),
+	usePlayers: (self: any, callback: () -> ()) -> (),
 	--[=[
 		Apply a WeaveKit theme preset.
 	]=]
-	useTheme: (self: Client, themeOptions: { [string]: any }) -> (),
+	useTheme: (self: any, themeOptions: { [string]: any }) -> (),
 	--[=[
 		Wait for a BindableEvent in ReplicatedStorage before proceeding.
 	]=]
-	useWaitFor: (self: Client, eventName: string, timeout: number?) -> (),
+	useWaitFor: (self: any, eventName: string, timeout: number?) -> (),
 	--[=[
 		Schedule a function to run after a delay.
 	]=]
-	useTimeout: (self: Client, fn: () -> (), delayMs: number) -> thread,
+	useTimeout: (self: any, fn: () -> (), delayMs: number) -> thread,
 	--[=[
 		Schedule a function to run repeatedly at an interval.
 	]=]
-	useInterval: (self: Client, fn: () -> (), intervalMs: number) -> thread,
+	useInterval: (self: any, fn: () -> (), intervalMs: number) -> thread,
 	--[=[
 		Create and manage a Tween.
 	]=]
-	useTween: (self: Client, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
+	useTween: (self: any, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
 	--[=[
 		Debounce a function call.
 	]=]
-	useDebounce: <T...>(self: Client, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
+	useDebounce: <T...>(self: any, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
 	--[=[
 		Throttle a function call.
 	]=]
-	useThrottle: <T...>(self: Client, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
+	useThrottle: <T...>(self: any, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
 	--[=[
 		Create a mutable ref object.
 	]=]
-	useRef: <T>(self: Client, initialValue: T?) -> { current: T? },
+	useRef: <T>(self: any, initialValue: T?) -> { current: T? },
 	--[=[
 		Memoize a computation based on dependencies.
 	]=]
-	useMemo: <T>(self: Client, fn: () -> T, dependencies: {any}) -> () -> T,
+	useMemo: <T>(self: any, fn: () -> T, dependencies: {any}) -> () -> T,
 	--[=[
 		Run side effects when dependencies change.
 	]=]
-	useEffect: (self: Client, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
+	useEffect: (self: any, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
 	--[=[
 		Batch multiple updates together.
 	]=]
-	useBatch: (self: Client, waitMs: number) -> ((() -> ()) -> ()),
+	useBatch: (self: any, waitMs: number) -> ((() -> ()) -> ()),
 	--[=[
 		Create a rollback state for temporary changes.
 	]=]
-	useRollback: (self: Client, state: any, restoreValue: any) -> (() -> ()),
+	useRollback: (self: any, state: any, restoreValue: any) -> (() -> ()),
 	--[=[
 		Create a spring animation.
 	]=]
-	useSpring: (self: Client, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
+	useSpring: (self: any, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
 	--[=[
 		Create a cached resolver with TTL.
 	]=]
-	useCache: (self: Client, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
+	useCache: (self: any, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
 	--[=[
 		Run a function only once per key.
 	]=]
-	useOnce: (self: Client, key: string, fn: () -> ()) -> (() -> ()),
+	useOnce: (self: any, key: string, fn: () -> ()) -> (() -> ()),
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Client, value: any) -> any,
+	usePrevious: (self: any, value: any) -> any,
 	--[=[
 		Create a raycast function.
 	]=]
-	useRaycast: (self: Client, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useRaycast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a blockcast function.
 	]=]
-	useBlockcast: (self: Client, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBlockcast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a shapecast function.
 	]=]
-	useShapecast: (self: Client, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useShapecast: (self: any, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a spherecast function.
 	]=]
-	useSpherecast: (self: Client, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useSpherecast: (self: any, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a boxcast function.
 	]=]
-	useBoxcast: (self: Client, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBoxcast: (self: any, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a touch detection function that fires on both enter and exit.
 	]=]
-	useTouched: (self: Client, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
+	useTouched: (self: any, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
 	--[=[
 		Get all instances with a specific tag.
 	]=]
-	getTagged: (self: Client, tag: string) -> {Instance},
+	getTagged: (self: any, tag: string) -> {Instance},
 	--[=[
 		Check if an instance has a specific tag.
 	]=]
-	hasTag: (self: Client, instance: Instance, tag: string) -> boolean,
+	hasTag: (self: any, instance: Instance, tag: string) -> boolean,
 	--[=[
 		Create a sound object.
 	]=]
-	useSound: (self: Client, soundId: string, props: {[string]: any}?) -> { play: () -> (), stop: () -> (), instance: Sound },
-	-- Allow custom user-defined methods and fields
+	useSound: (self: any, soundId: string, props: {[string]: any}?) -> { play: () -> (), stop: () -> (), instance: Sound },
+}
+
+export type Client = ClientBase & {
+	useClient: (self: any, clientName: string) -> any,
+	useServer: (self: any, serverName: string) -> any,
+	useState: (self: any, target: string | any, field: string, callback: ((newValue: any, oldValue: any) -> ())?) -> any,
+	useShared: (self: any, sharedName: string) -> any,
 	[string]: any,
 }
 
@@ -889,19 +852,11 @@ export type Client = {
 	end)
 	```
 ]=]
-export type Shared = {
+export type SharedBase = {
 	--[=[
 		The name of this shared unit.
 	]=]
 	Name: string,
-	--[=[
-		Declare a dependency on another shared unit. Returns a proxy.
-
-		```lua
-		local Physics = self:useShared("Physics")
-		```
-	]=]
-	useShared: (self: Shared, sharedName: string) -> any,
 	--[=[
 		Expose a method on the domain.
 		On the server, exposed methods are callable directly.
@@ -913,104 +868,107 @@ export type Shared = {
 		end)
 		```
 	]=]
-	expose: (self: Shared, method: string, callback: any, options: any?) -> (),
+	expose: (self: any, method: string, callback: any, options: any?) -> (),
 	--[=[
 		Schedule a function to run after a delay.
 	]=]
-	useTimeout: (self: Shared, fn: () -> (), delayMs: number) -> thread,
+	useTimeout: (self: any, fn: () -> (), delayMs: number) -> thread,
 	--[=[
 		Schedule a function to run repeatedly at an interval.
 	]=]
-	useInterval: (self: Shared, fn: () -> (), intervalMs: number) -> thread,
+	useInterval: (self: any, fn: () -> (), intervalMs: number) -> thread,
 	--[=[
 		Create and manage a Tween.
 	]=]
-	useTween: (self: Shared, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
+	useTween: (self: any, target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?) -> { Cancel: () -> (), OnMarker: (number, () -> ()) -> any },
 	--[=[
 		Debounce a function call.
 	]=]
-	useDebounce: <T...>(self: Shared, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
+	useDebounce: <T...>(self: any, fn: (T...) -> (), delayMs: number) -> (T...) -> (),
 	--[=[
 		Throttle a function call.
 	]=]
-	useThrottle: <T...>(self: Shared, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
+	useThrottle: <T...>(self: any, fn: (T...) -> (), intervalMs: number) -> (T...) -> (),
 	--[=[
 		Create a mutable ref object.
 	]=]
-	useRef: <T>(self: Shared, initialValue: T?) -> { current: T? },
+	useRef: <T>(self: any, initialValue: T?) -> { current: T? },
 	--[=[
 		Memoize a computation based on dependencies.
 	]=]
-	useMemo: <T>(self: Shared, fn: () -> T, dependencies: {any}) -> () -> T,
+	useMemo: <T>(self: any, fn: () -> T, dependencies: {any}) -> () -> T,
 	--[=[
 		Run side effects when dependencies change.
 	]=]
-	useEffect: (self: Shared, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
+	useEffect: (self: any, fn: () -> (() -> ())?, dependencies: {any}) -> () -> (),
 	--[=[
 		Batch multiple updates together.
 	]=]
-	useBatch: (self: Shared, waitMs: number) -> ((() -> ()) -> ()),
+	useBatch: (self: any, waitMs: number) -> ((() -> ()) -> ()),
 	--[=[
 		Create a rollback state for temporary changes.
 	]=]
-	useRollback: (self: Shared, state: any, restoreValue: any) -> (() -> ()),
+	useRollback: (self: any, state: any, restoreValue: any) -> (() -> ()),
 	--[=[
 		Create a spring animation.
 	]=]
-	useSpring: (self: Shared, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
+	useSpring: (self: any, initialValue: number, stiffness: number?, damping: number?) -> { set: (number) -> (), get: () -> number, immediate: (number) -> () },
 	--[=[
 		Create a cached resolver with TTL.
 	]=]
-	useCache: (self: Shared, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
+	useCache: (self: any, ttlMs: number, resolver: (...any) -> any) -> ((...any) -> any),
 	--[=[
 		Run a function only once per key.
 	]=]
-	useOnce: (self: Shared, key: string, fn: () -> ()) -> (() -> ()),
+	useOnce: (self: any, key: string, fn: () -> ()) -> (() -> ()),
 	--[=[
 		Get the previous value of a changing variable.
 	]=]
-	usePrevious: (self: Shared, value: any) -> any,
+	usePrevious: (self: any, value: any) -> any,
 	--[=[
 		Create a raycast function.
 	]=]
-	useRaycast: (self: Shared, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useRaycast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a blockcast function.
 	]=]
-	useBlockcast: (self: Shared, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBlockcast: (self: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a shapecast function.
 	]=]
-	useShapecast: (self: Shared, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useShapecast: (self: any, shape: any, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a spherecast function.
 	]=]
-	useSpherecast: (self: Shared, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useSpherecast: (self: any, radius: number, params: RaycastParams?, trackPlayers: {Player}?) -> ((origin: Vector3, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a boxcast function.
 	]=]
-	useBoxcast: (self: Shared, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
+	useBoxcast: (self: any, size: Vector3, params: RaycastParams?, trackPlayers: {Player}?) -> ((cframe: CFrame, direction: Vector3, maxDistance: number?) -> RaycastResult?),
 	--[=[
 		Create a touch detection function that fires on both enter and exit.
 	]=]
-	useTouched: (self: Shared, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
+	useTouched: (self: any, target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?) -> { Connect: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), Once: ((callback: (otherPart: Instance, isEntering: boolean) -> ()) -> { Disconnect: () -> () }), DisconnectAll: () -> () },
 	--[=[
 		Observe instances with a specific tag.
 	]=]
-	observeTag: (self: Shared, tag: string, callback: (instance: Instance, isTagged: boolean) -> ()) -> (),
+	observeTag: (self: any, tag: string, callback: (instance: Instance, isTagged: boolean) -> ()) -> (),
 	--[=[
 		Observe tagged instances with separate add/remove callbacks.
 	]=]
-	useTagged: (self: Shared, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
+	useTagged: (self: any, tag: string, onAdded: (instance: Instance) -> (), onRemoved: ((instance: Instance) -> ())?) -> (),
 	--[=[
 		Get all instances with a specific tag.
 	]=]
-	getTagged: (self: Shared, tag: string) -> {Instance},
+	getTagged: (self: any, tag: string) -> {Instance},
 	--[=[
 		Check if an instance has a specific tag.
 	]=]
-	hasTag: (self: Shared, instance: Instance, tag: string) -> boolean,
-	-- Allow custom user-defined methods and fields
+	hasTag: (self: any, instance: Instance, tag: string) -> boolean,
+}
+
+export type Shared = SharedBase & {
+	useShared: (self: any, sharedName: string) -> any,
 	[string]: any,
 }
 
