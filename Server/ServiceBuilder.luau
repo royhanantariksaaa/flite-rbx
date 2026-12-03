@@ -44,6 +44,7 @@ function ServiceBuilder.build(
 	globalUnreliableSignalEvent: UnreliableRemoteEvent,
 	name: string,
 	getServiceFn: (string) -> any,
+	getDomainFn: (string) -> any,
 	setupFn: (context: any) -> (),
 	options: any?
 )
@@ -99,7 +100,8 @@ function ServiceBuilder.build(
 		onHeartbeatFixed = true,
 		useMiddleware = true,
 		expose = true,
-		use = true,
+		useServer = true,
+		useShared = true,
 	}
 
 	local function validateFieldName(nameStr: string)
@@ -172,19 +174,32 @@ function ServiceBuilder.build(
 	end
 
 --[=[
-	Declares and resolves a dependency on another server or shared unit.
-	@param unitName unitName: string
+	Declares and resolves a dependency on another server unit.
+	@param serverName serverName: string
 	@return any
 ]=]
-	function context:use(unitName: string)
-		if not table.find(self._dependencies, unitName) then
-			table.insert(self._dependencies, unitName)
+	function context:useServer(serverName: string)
+		if not table.find(self._dependencies, serverName) then
+			table.insert(self._dependencies, serverName)
 		end
 
 		return DependencyProxy.create(
-			unitName,
+			serverName,
 			getServiceFn,
-			`[Framework] Dependency "{unitName}" could not be resolved.`
+			`[Framework] Server unit "{serverName}" could not be resolved.`
+		)
+	end
+
+--[=[
+	Resolves a shared unit by name.
+	@param sharedName sharedName: string
+	@return any
+]=]
+	function context:useShared(sharedName: string)
+		return DependencyProxy.create(
+			sharedName,
+			getDomainFn,
+			`[Framework] Shared unit "{sharedName}" could not be resolved.`
 		)
 	end
 

@@ -104,7 +104,7 @@ end)
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
 return Flite.client("HUD", function(self)
-    local coinsUnit = self:use("Coins")
+    local coinsUnit = self:useServer("Coins")
 
     -- Reactive state that auto-updates from server replication
     local coins = self:useState("Coins", "coins")
@@ -260,7 +260,8 @@ end)
 |------|-------------|
 | `useMiddleware(fn)` | Global middleware: `(Player, methodName, ...args) -> boolean` |
 | `expose(method, config?, fn?)` | Expose a remoted method (see below) |
-| `use(unitName)` | Access another server or shared unit |
+| `useServer(serverName)` | Access another server unit |
+| `useShared(sharedName)` | Access a shared unit |
 | `useRateLimit(key, limit, windowMs)` | Per-player rate limiter factory |
 | `useTransaction(state)` | Guarded transactional update helper |
 | `usePersistent(store, fields?)` | Enable DataStore persistence (see below) |
@@ -295,7 +296,7 @@ end)
 On the client:
 
 ```lua
-local inventory = self:use("InventoryService")
+local inventory = self:useServer("InventoryService")
 
 inventory.transferCoins(targetPlayer, 50)
     :andThen(function(success) print("Transfer complete") end)
@@ -329,7 +330,7 @@ notify:fireAll("everywhere")              -- server + all clients
 notify:fireClientAndLocal(player, "hi")   -- one client + server
 
 -- Client: listen
-local notifService = self:use("NotificationService")
+local notifService = self:useServer("NotificationService")
 notifService.Notify:connect(function(message)
     print("Got notified:", message)
 end)
@@ -357,7 +358,7 @@ Flite.client("UIController", function(self)
     self:onStart(function()
         -- Mount reactive UI
         Weave.mount(playerGui, "MainUI", function(scope)
-            local menuService = self:use("MenuService")
+            local menuService = self:useServer("MenuService")
             local visible = self:useState("MenuService", "isOpen")
 
             return scope:Frame {
@@ -378,7 +379,7 @@ end)
 | Hook | Signature | Description |
 |------|-----------|-------------|
 | `useClient(name)` | `(string) -> Client` | Access another client unit. |
-| `use(name)` | `(string) -> ServerProxy` | Access a server unit's proxy. |
+| `useServer(name)` | `(string) -> ServerProxy` | Access a server unit's proxy. |
 | `useState(target, field, cb?)` | `(string, string, fn?) -> State` | Bind to a replicated server state. |
 | `useShared(name)` | `(string) -> SharedProxy` | Access a shared unit. |
 | `useSound(id, props?)` | `(number, table?) -> {play, stop}` | Play a sound parented to camera. |
@@ -732,7 +733,7 @@ inside controllers:
 
 ```lua
 Flite.client("ShopController", function(self)
-    local shopService = self:use("ShopService")
+    local shopService = self:useServer("ShopService")
     local items = self:useState("ShopService", "items")
 
     self:onStart(function()

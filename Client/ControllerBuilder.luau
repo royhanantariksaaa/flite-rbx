@@ -52,7 +52,7 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 	end
 
 	-- Retrieve server-proxied units (lazy require to avoid cyclical deps)
-	function scope:use(serverName: string)
+	function scope:useServer(serverName: string)
 		return DependencyProxy.create(
 			serverName,
 			getServiceFn,
@@ -62,7 +62,7 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 
 	function scope:useState(serverRef: string | any, fieldName: string, callback: ((any, any) -> ())?)
 		local serverName = if type(serverRef) == "string" then serverRef else "<server>"
-		local serverUnit = if type(serverRef) == "string" then scope:use(serverRef) else serverRef
+		local serverUnit = if type(serverRef) == "string" then scope:useServer(serverRef) else serverRef
 		local state = serverUnit[fieldName]
 
 		if type(state) ~= "table" or type(state.Get) ~= "function" then
@@ -106,7 +106,7 @@ function ControllerBuilder.build(name: string, getControllerFn: (string) -> any,
 	
 	-- Cleanup builder methods from scope to prevent pollution
 	scope.useClient = nil
-	scope.use = nil
+	scope.useServer = nil
 	scope.useState = nil
 	scope.useShared = nil
 	

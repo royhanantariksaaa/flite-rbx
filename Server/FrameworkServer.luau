@@ -83,16 +83,18 @@ function FrameworkServer.createService(
 	unreliableSignalEvent: UnreliableRemoteEvent,
 	options: StartOptions?
 )
-	local service = ServiceBuilder.build(stateEvent, signalEvent, unreliableSignalEvent, name, function(dependencyName)
-		local serviceDep = services[dependencyName]
+	local service = ServiceBuilder.build(stateEvent, signalEvent, unreliableSignalEvent, name, function(serverName)
+		local serviceDep = services[serverName]
 		if serviceDep then
 			return serviceDep
 		end
-		local domainDep = domains[dependencyName]
+		error(`[Framework] Server unit "{serverName}" not found`)
+	end, function(sharedName)
+		local domainDep = domains[sharedName]
 		if domainDep then
 			return domainDep
 		end
-		error(`[Framework] Dependency "{dependencyName}" not found as service or domain`)
+		error(`[Framework] Shared unit "{sharedName}" not found`)
 	end, setupFn, {
 		manifestOnly = options and options.manifestOnly == true,
 	})

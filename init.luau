@@ -13,7 +13,7 @@
 	- **Registration**: `Flite.server`, `Flite.client`,
 	  `Flite.shared`, `Flite.loadModules`
 	- **Runtime**: `Flite.configure`, `Flite.start`, `Flite.stop`
-	- **Client proxies**: `Flite.use`, `Flite.useShared`
+	- **Unit lookups**: `Flite.useServer`, `Flite.useShared`
 	- **Validation & permissions**: `Flite.contract`, `Flite.perm`
 	- **Errors & cancellation**: `Flite.error`, `Flite.Errors`,
 	  `Flite.CancelToken`
@@ -530,13 +530,21 @@ export type Server = {
 	]=]
 	expose: (self: Server, method: string | { string }, configOrFn: any?, fn: any?) -> (),
 	--[=[
-		Declare a dependency on another server or shared unit. Returns a proxy to that unit.
+		Declare a dependency on another server unit. Returns a proxy to that server unit.
 
 		```lua
-		local Inventory = self:use("Inventory")
+		local Inventory = self:useServer("Inventory")
 		```
 	]=]
-	use: (self: Server, unitName: string) -> any,
+	useServer: (self: Server, serverName: string) -> any,
+	--[=[
+		Resolve a shared unit by name.
+
+		```lua
+		local Combat = self:useShared("Combat")
+		```
+	]=]
+	useShared: (self: Server, sharedName: string) -> any,
 	--[=[
 		Schedule a function to run after a delay.
 	]=]
@@ -645,7 +653,7 @@ export type Server = {
 
 	```lua
 	local HUD = Flite.client("HUD", function(self: Flite.Client)
-		local Plots = self:use("Plots")
+		local Plots = self:useServer("Plots")
 		self:onInit(function()
 			print("Client unit initialized")
 		end)
@@ -678,10 +686,10 @@ export type Client = {
 		Calling methods on the proxy invokes the server remotely.
 
 		```lua
-		local Plots = self:use("Plots")
+		local Plots = self:useServer("Plots")
 		```
 	]=]
-	use: (self: Client, serverName: string) -> any,
+	useServer: (self: Client, serverName: string) -> any,
 	--[=[
 		Observe reactive state from a server unit. Pass a server unit name or proxy, a field name, and an optional change callback.
 
@@ -1226,16 +1234,15 @@ end
 
 --[=[
 	Get a server unit (on the Server) or a client-side proxy to a server unit (on the Client).
-	On the server, falls back to shared units if no server unit matches.
 
-	@param name -- Name of the unit to retrieve.
+	@param name -- Name of the server unit to retrieve.
 	@return any -- Unit table (Server) or proxy with reactive state fields and callable methods (Client).
 ]=]
-function Framework.use(name: string): any
+function Framework.useServer(name: string): any
 	if RunService:IsServer() then
-		local unit = services[name] or domains[name]
+		local unit = services[name]
 		if not unit then
-			error(`[Framework] Unit "{name}" not found on server.`)
+			error(`[Framework] Server unit "{name}" not found on server.`)
 		end
 		return unit
 	end
