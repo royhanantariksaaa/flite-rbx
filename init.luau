@@ -1225,14 +1225,19 @@ function Framework.loadModules(folder: Instance?): number
 end
 
 --[=[
-	Get a client-side proxy to a server unit (Client only).
+	Get a server unit (on the Server) or a client-side proxy to a server unit (on the Client).
+	On the server, falls back to shared units if no server unit matches.
 
-	@param name -- Name of the server unit to retrieve.
-	@return any -- Proxy with reactive state fields and callable exposed methods.
+	@param name -- Name of the unit to retrieve.
+	@return any -- Unit table (Server) or proxy with reactive state fields and callable methods (Client).
 ]=]
 function Framework.use(name: string): any
 	if RunService:IsServer() then
-		error("[Framework] Flite.use is for Client use only.")
+		local unit = services[name] or domains[name]
+		if not unit then
+			error(`[Framework] Unit "{name}" not found on server.`)
+		end
+		return unit
 	end
 
 	if not FrameworkClient then
@@ -1242,14 +1247,18 @@ function Framework.use(name: string): any
 end
 
 --[=[
-	Get a client-side proxy to a shared unit (Client only).
+	Get a shared unit (on the Server) or a client-side proxy to a shared unit (on the Client).
 
 	@param name -- Name of the shared unit to retrieve.
-	@return any -- Proxy with exposed methods.
+	@return any -- Shared unit (Server) or proxy with exposed methods (Client).
 ]=]
 function Framework.useShared(name: string): any
 	if RunService:IsServer() then
-		error("[Framework] Flite.useShared is for Client use only.")
+		local unit = domains[name]
+		if not unit then
+			error(`[Framework] Shared unit "{name}" not found on server.`)
+		end
+		return unit
 	end
 
 	if not FrameworkClient then
