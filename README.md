@@ -48,7 +48,7 @@ At runtime, the following must be present:
 
 | Dependency | Path | Purpose |
 |------------|------|---------|
-| [Weave](https://github.com/royhanantariksaaa/weave-rbx) | `.Weave` | Reactivity + UI (also brings Echo, Symbol, Tween) |
+| [Weave](https://github.com/royhanantariksaaa/weave-rbx) | `.Weave` | Reactivity + UI (also brings Echo, Tween) |
 | [Echo](https://github.com/royhanantariksaaa/echo-rbx) | `.Echo` | Signal engine (for state replication) |
 | [WeaveKit](https://github.com/royhanantariksaaa/weavekit-rbx) | `.WeaveKit` | Optional — only for client `useTheme` hook |
 | `Promise` | `.Promise` | Promise library (for remote method calls) |
