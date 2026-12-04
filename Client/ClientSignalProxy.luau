@@ -1,75 +1,90 @@
+--!native
 --!optimize 2
 --[=[
 	@module ClientSignalProxy
 	@within Flite
 
-	ClientSignalProxy
-	Client-side proxy for a FrameworkSignal, used within ServiceProxy.
-	Wraps the global SignalEvent RemoteEvent for subscribing + firing to server.
-
-	API:
-		signal:connect(fn)       -- Subscribe to server-fired events
-		signal:once(fn)          -- Subscribe once, auto-disconnect
-		signal:fireServer(...)   -- Fire event to the server
+	Array-only, lazy-Echo ClientSignalProxy:
+	- 4/5-slot array table (`table.create(4)`, 0 hash nodes):
+	    self[1] : signalEvent
+	    self[2] : serviceName
+	    self[3] : signalName
+	    self[4] : localSignal (lazy `Echo.new()`, nil until :connect/:once)
+	    self[5] : compiled BufferCodec serializer (nil when no schemas)
+	- Zero `table.pack` on 0/1/2-arg `:fireServer()` calls.
 ]=]
 
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
 local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
 
+local F_EVENT = 1
+local F_SERVICE = 2
+local F_SIGNAL = 3
+local F_LOCAL = 4
+local F_SERIALIZER = 5
+
 local ClientSignalProxy = {}
 ClientSignalProxy.__index = ClientSignalProxy
 
+local function ensureLocalSignal(self: any)
+	local ls = self[F_LOCAL]
+	if ls == nil then
+		ls = Signal.new()
+		self[F_LOCAL] = ls
+	end
+	return ls
+end
+
 --[=[
 	Create a new client-side signal proxy.
-	@param signalEvent   The global SignalEvent RemoteEvent
-	@param serviceName   Owning service name
-	@param signalName    Signal name
-	@param schemas       (Optional) Array of `t` schema objects for buffer compression
 ]=]
 function ClientSignalProxy.new(signalEvent: any, serviceName: string, signalName: string, schemas: {any}?)
-	local self = setmetatable({}, ClientSignalProxy)
-
-	self._signalEvent = signalEvent
-	self._serviceName = serviceName
-	self._signalName = signalName
-	self._schemas = schemas
-
-	-- Local signal that init.luau dispatches into when it receives
-	-- a matching (serviceName, signalName) from the server
-	self._localSignal = Signal.new()
-
-	return self
+	local self: any = table.create(if schemas ~= nil then 5 else 4)
+	self[F_EVENT] = signalEvent
+	self[F_SERVICE] = serviceName
+	self[F_SIGNAL] = signalName
+	if schemas ~= nil then
+		self[F_SERIALIZER] = BufferCodec.compileSerializer(schemas)
+	end
+	return setmetatable(self, ClientSignalProxy)
 end
 
 --[=[ Subscribe to this signal. Callback fires whenever the server fires it. ]=]
 function ClientSignalProxy:connect(callback: (...any) -> ())
-	return self._localSignal:connect(callback)
+	return ensureLocalSignal(self):connect(callback)
 end
 
 --[=[ Subscribe once. Auto-disconnects after the first fire. ]=]
 function ClientSignalProxy:once(callback: (...any) -> ())
-	return self._localSignal:once(callback)
+	return ensureLocalSignal(self):once(callback)
 end
 
 --[=[ Fire this signal to the server. ]=]
-function ClientSignalProxy:fireServer(...)
-	local args = table.pack(...)
-	if self._schemas then
-		local buf, inst_array = BufferCodec.serialize(self._schemas, table.unpack(args, 1, args.n))
-		self._signalEvent:FireServer(self._serviceName, self._signalName, buf, inst_array)
+function ClientSignalProxy:fireServer(...: any)
+	local ser = self[F_SERIALIZER]
+	if ser ~= nil then
+		local buf, instArray = ser(...)
+		self[F_EVENT]:FireServer(self[F_SERVICE], self[F_SIGNAL], buf, instArray)
 	else
-		self._signalEvent:FireServer(self._serviceName, self._signalName, table.unpack(args, 1, args.n))
+		self[F_EVENT]:FireServer(self[F_SERVICE], self[F_SIGNAL], ...)
 	end
 end
 
 --[=[ Called by init.luau's central listener to dispatch incoming server events. ]=]
-function ClientSignalProxy:_dispatch(...)
-	self._localSignal:fire(...)
+function ClientSignalProxy:_dispatch(...: any)
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		ls:fire(...)
+	end
 end
 
 --[=[ Cleanup. ]=]
 function ClientSignalProxy:destroy()
-	self._localSignal:destroy()
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		self[F_LOCAL] = nil
+		ls:destroy()
+	end
 end
 
 return ClientSignalProxy

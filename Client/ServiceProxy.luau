@@ -133,6 +133,14 @@ end
 	@param requestId requestId: number | string
 	@param payload payload: any
 ]=]
+function ServiceProxy._bindPromiseRequestId(promiseObj: any, requestId: number)
+	PROMISE_REQ_ID[promiseObj] = requestId
+end
+
+function ServiceProxy._clearStreamObservers(requestId: number | string)
+	STREAM_PROGRESS_OBSERVERS[requestId] = nil
+end
+
 function ServiceProxy.dispatchStreamProgress(requestId: number | string, payload: any)
 	local observers = STREAM_PROGRESS_OBSERVERS[requestId]
 	if observers == nil then

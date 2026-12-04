@@ -1,14 +1,19 @@
+--!native
 --!optimize 2
 --[=[
 	@module ClientDomainProxy
 	@within Flite
 
-	ClientDomainProxy
-	Client wrapper for shared Domain methods with optimistic local prediction.
+	Native-C-style client wrapper for shared Domain methods with optimistic local prediction:
+	- Monotonic negative integer requestId (0 HttpService:GenerateGUID calls).
+	- Compiled BufferCodec serializers/deserializers cached once per method.
+	- Single Promise per RPC (replaces Promise.try + timeout + finally + andThen + catch).
+	- Zero hash-part mutation on Promise nodes (shares ServiceProxy's Promise.onProgress).
+	- Zero-pack 0/1/2-arg dispatch + module-level timeout handler.
 ]=]
 
+local Players = game:GetService("Players")
 local Promise = require(game:GetService("ReplicatedStorage").Libraries.Promise)
-local HttpService = game:GetService("HttpService")
 local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
 local FrameworkError = require(script.Parent.Parent.Shared.FrameworkError)
 local t = require(script.Parent.Parent.Shared.t)
@@ -19,7 +24,10 @@ local ClientDomainProxy = {}
 local CONTROL_SERVICE = "__FrameworkControl"
 local CONTROL_CANCEL_SIGNAL = "CancelRequest"
 local DEFAULT_REQUEST_TIMEOUT_SECONDS = 15
+local DEFAULT_REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_SECONDS * 1000
 local BUFFER_RETURN_TAG = "__frameworkBufferReturn"
+
+local nextDomainRequestId = 0
 
 local function isBufferReturnPacket(value: any): boolean
 	return type(value) == "table"
@@ -28,11 +36,12 @@ local function isBufferReturnPacket(value: any): boolean
 		and type(value.inst) == "table"
 end
 
-local function isPureSchema(argsFormat)
+local function isPureSchema(argsFormat: any): boolean
 	if type(argsFormat) ~= "table" or #argsFormat == 0 then
 		return false
 	end
-	for _, v in ipairs(argsFormat) do
+	for i = 1, #argsFormat do
+		local v = argsFormat[i]
 		if type(v) ~= "table" or type(v.validate) ~= "function" or not v.unpack or not v.pack or not v.getSize then
 			return false
 		end
@@ -41,7 +50,7 @@ local function isPureSchema(argsFormat)
 end
 
 local function hydrateSchemas(typeDefs: { any }): { any }?
-	local reconstructed = {}
+	local reconstructed = table.create(#typeDefs)
 	for i, def in ipairs(typeDefs) do
 		local schema = t.load(def)
 		if not schema then
@@ -56,19 +65,16 @@ local function readStateValue(value: any)
 	if type(value) ~= "table" then
 		return nil
 	end
-
 	if type(value.get) == "function" then
 		return function()
 			return value:get()
 		end
 	end
-
 	if type(value.Get) == "function" then
 		return function()
 			return value:Get()
 		end
 	end
-
 	return nil
 end
 
@@ -76,19 +82,16 @@ local function writeStateValue(value: any)
 	if type(value) ~= "table" then
 		return nil
 	end
-
 	if type(value.set) == "function" then
 		return function(newValue)
 			value:set(newValue)
 		end
 	end
-
 	if type(value.Set) == "function" then
 		return function(newValue)
 			value:Set(newValue)
 		end
 	end
-
 	return nil
 end
 
@@ -99,57 +102,72 @@ local function isCancelToken(value: any): boolean
 		and type(value.isCancelled) == "function"
 end
 
-local function withProgress(promiseObj: any, attachFn: (callback: (any) -> ()) -> ())
-	local assigned = pcall(function()
-		promiseObj.onProgress = function(_, callback)
-			if type(callback) == "function" then
-				attachFn(callback)
-			end
-			return promiseObj
-		end
-	end)
-	if assigned then
-		return promiseObj
+local function invokeDomainRemote0(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any)
+	if serializer then
+		local buf, instArray = serializer()
+		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
 	end
+	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata))
+end
 
-	local wrapper = {}
-	--[=[
-	Registers a progress callback on a wrapped Promise-like request.
-	@param callback Receives progress payloads for the in-flight request.
-	@return self
-]=]
-	function wrapper:onProgress(callback)
-		if type(callback) == "function" then
-			attachFn(callback)
-		end
-		return self
+local function invokeDomainRemote1(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, a1: any)
+	if serializer then
+		local buf, instArray = serializer(a1)
+		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
 	end
+	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, a1))
+end
 
-	setmetatable(wrapper, {
-		__index = function(_, key)
-			local value = promiseObj[key]
-			if type(value) == "function" then
-				return function(_, ...)
-					return value(promiseObj, ...)
-				end
-			end
-			return value
-		end,
-	})
+local function invokeDomainRemote2(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, a1: any, a2: any)
+	if serializer then
+		local buf, instArray = serializer(a1, a2)
+		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
+	end
+	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, a1, a2))
+end
 
-	return wrapper
+local function invokeDomainRemoteN(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, args: any)
+	if serializer then
+		local buf, instArray = serializer(table.unpack(args, 1, args.n))
+		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
+	end
+	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, table.unpack(args, 1, args.n)))
+end
+
+local function rollbackSnapshots(rollbacks: { any }?, setRollingBack: (boolean) -> ())
+	if rollbacks == nil or #rollbacks == 0 then
+		return
+	end
+	setRollingBack(true)
+	for i = #rollbacks, 1, -1 do
+		local snapshot = rollbacks[i]
+		local writeValue = writeStateValue(snapshot.state)
+		if writeValue then
+			writeValue(snapshot.original)
+		end
+	end
+	setRollingBack(false)
+end
+
+-- Module-level timeout handler (0 closures per RPC)
+local function onDomainTimeout(state: { any })
+	if state[1] == 0 then
+		state[1] = 1
+		ServiceProxy._clearStreamObservers(state[2])
+		local detach = state[4]
+		if detach ~= nil then
+			detach()
+		end
+		if state[5] ~= nil then
+			rollbackSnapshots(state[5], state[6])
+		end
+		state[3]("TimedOut")
+	end
 end
 
 --[=[
 	Creates a client domain proxy that can call server methods and run local
 	prediction against shared domain definitions.
-	@param domainName Domain name exposed by the server.
-	@param domainDef Client-side domain metadata and optional local implementations.
-	@param methodEvent RemoteFunction used for method calls.
-	@param signalEvent RemoteEvent used for domain signal forwarding.
-	@param getLocalService Resolves client service proxies for prediction.
-	@param getLocalDomain Resolves client domain proxies for prediction.
-	@return any
 ]=]
 function ClientDomainProxy.new(
 	domainName: string,
@@ -161,8 +179,13 @@ function ClientDomainProxy.new(
 )
 	local proxy = {}
 	local isRollingBack = false
+	local remoteTarget = domainName .. "_Domain"
 
-	local function makeMockSystem(rollbacks: { any })
+	local function setRollingBack(v: boolean)
+		isRollingBack = v
+	end
+
+	local function makeMockSystem(rollbacksBox: { { any }? })
 		local mockSystem = {}
 		setmetatable(mockSystem, {
 			__index = function(_, dependencyName)
@@ -187,21 +210,18 @@ function ClientDomainProxy.new(
 							local writeValue = writeStateValue(value)
 							if readValue and writeValue then
 								local wrappedValue = {}
---[=[
-	Writes a predicted state value while recording enough data to roll it back.
-	@param newValue newValue
-]=]
 								wrappedValue.set = function(_, newValue)
-									table.insert(rollbacks, {
+									local list = rollbacksBox[1]
+									if list == nil then
+										list = {}
+										rollbacksBox[1] = list
+									end
+									list[#list + 1] = {
 										state = value,
 										original = readValue(),
-									})
+									}
 									writeValue(newValue)
 								end
---[=[
-	Reads the current predicted state value.
-	@return any
-]=]
 								wrappedValue.get = function()
 									return readValue()
 								end
@@ -232,82 +252,105 @@ function ClientDomainProxy.new(
 		return mockSystem
 	end
 
-	local function rollbackSnapshots(rollbacks: { any })
-		if #rollbacks == 0 then
-			return
-		end
-		isRollingBack = true
-		for i = #rollbacks, 1, -1 do
-			local snapshot = rollbacks[i]
-			local writeValue = writeStateValue(snapshot.state)
-			if writeValue then
-				writeValue(snapshot.original)
-			end
-		end
-		isRollingBack = false
-	end
-
---[=[
-	Emits a local domain event to listeners on the client.
-	@param eventName eventName: string
-	@param payload payload: any?
-]=]
 	function proxy:emit(eventName: string, payload: any?)
 		DomainBus.emit(domainName, eventName, payload)
 	end
 
---[=[
-	Subscribes to a local domain event.
-	@param eventName eventName: string
-	@param callback Receives the event payload.
-	@return () -> ()
-]=]
 	function proxy:on(eventName: string, callback: (any?) -> ())
 		return DomainBus.on(domainName, eventName, callback)
 	end
 
 	for methodName, data in domainDef._exposedMethods do
+		-- Compile arg serializer + return deserializer once per exposed method
+		local argSerializer: any = nil
+		local returnDeserializer: any = nil
+		local cfg = data.config
+		if type(cfg) == "table" then
+			if type(cfg.args) == "table" and isPureSchema(cfg.args) then
+				argSerializer = BufferCodec.compileSerializer(cfg.args)
+			end
+			if type(cfg.returns) == "table" then
+				local retSchemas = if isPureSchema(cfg.returns) then cfg.returns else hydrateSchemas(cfg.returns)
+				if retSchemas and isPureSchema(retSchemas) then
+					returnDeserializer = BufferCodec.compileDeserializer(retSchemas)
+				end
+			end
+		end
+
 		proxy[methodName] = function(_, ...)
 			if isRollingBack then
 				return Promise.resolve(nil)
 			end
 
-			local args = table.pack(...)
-			local cancelToken = nil
-			if args.n > 0 and isCancelToken(args[args.n]) then
-				cancelToken = args[args.n]
-				args[args.n] = nil
-				args.n -= 1
+			local argCount = select("#", ...)
+			local a1: any = nil
+			local a2: any = nil
+			local packedArgs: any = nil
+			local cancelToken: any = nil
+
+			if argCount == 0 then
+				-- 0 args
+			elseif argCount == 1 then
+				a1 = ...
+				if isCancelToken(a1) then
+					cancelToken = a1
+					a1 = nil
+					argCount = 0
+				end
+			elseif argCount == 2 then
+				a1, a2 = ...
+				if isCancelToken(a2) then
+					cancelToken = a2
+					a2 = nil
+					argCount = 1
+				end
+			else
+				packedArgs = table.pack(...)
+				if isCancelToken(packedArgs[argCount]) then
+					cancelToken = packedArgs[argCount]
+					packedArgs[argCount] = nil
+					argCount -= 1
+					packedArgs.n = argCount
+				end
 			end
 
 			if cancelToken and cancelToken:isCancelled() then
 				return Promise.reject(cancelToken:getReason() or "RequestCanceled")
 			end
 
-			local localPlayer = game:GetService("Players").LocalPlayer
-			local rollbacks = {}
-			local requestId = HttpService:GenerateGUID(false)
-			local metadata = {
-				__frameworkMeta = true,
-				requestId = requestId,
-				timeoutMs = DEFAULT_REQUEST_TIMEOUT_SECONDS * 1000,
-			}
-			if cancelToken then
-				metadata.cancelTokenId = cancelToken.id
-			end
+			local localPlayer = Players.LocalPlayer
+			local rollbacksBox: { { any }? } = { nil }
 
-			local predictionSuccess, predictionResult = pcall(function()
-				local mockSystem = makeMockSystem(rollbacks)
-				return data.fn(mockSystem, localPlayer, table.unpack(args, 1, args.n))
-			end)
+			-- Optimistic local prediction
+			local predictionSuccess, predictionResult
+			if argCount == 0 then
+				predictionSuccess, predictionResult = pcall(data.fn, makeMockSystem(rollbacksBox), localPlayer)
+			elseif argCount == 1 then
+				predictionSuccess, predictionResult = pcall(data.fn, makeMockSystem(rollbacksBox), localPlayer, a1)
+			elseif argCount == 2 then
+				predictionSuccess, predictionResult = pcall(data.fn, makeMockSystem(rollbacksBox), localPlayer, a1, a2)
+			else
+				predictionSuccess, predictionResult = pcall(data.fn, makeMockSystem(rollbacksBox), localPlayer, table.unpack(packedArgs, 1, argCount))
+			end
+			local _ = predictionResult
+
 			if not predictionSuccess then
-				rollbackSnapshots(rollbacks)
+				rollbackSnapshots(rollbacksBox[1], setRollingBack)
 				return Promise.reject(
 					`[Framework] Domain prediction failed for {domainName}.{methodName}: {predictionResult}`
 				)
 			end
 
-			local detachedCancelListener = nil
+			nextDomainRequestId -= 1
+			local requestId = nextDomainRequestId
+			local metadata = {
+				__frameworkMeta = true,
+				requestId = requestId,
+				timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+				cancelTokenId = if cancelToken then cancelToken.id else nil,
+			}
+
+			local detachedCancelListener: (() -> ())? = nil
 			if cancelToken then
 				detachedCancelListener = cancelToken:onCancel(function()
 					if signalEvent then
@@ -316,84 +359,88 @@ function ClientDomainProxy.new(
 				end)
 			end
 
-			local progressCallbacks = {}
-			local detachProgress = ServiceProxy.registerStreamObserver(requestId, function(payload)
-				for _, callback in ipairs(progressCallbacks) do
-					callback(payload)
-				end
-			end)
+			local promiseObj = Promise.new(function(resolve, reject, onCancel)
+				local reqState: { any } = { 0, requestId, reject, detachedCancelListener, rollbacksBox[1], setRollingBack }
+				local timeoutThread = task.delay(DEFAULT_REQUEST_TIMEOUT_SECONDS, onDomainTimeout, reqState)
 
-			local authoritative = Promise.try(function()
-				local schemas
-				if data.config and type(data.config) == "table" and type(data.config.args) == "table" then
-					schemas = data.config.args
-				end
-
-				if schemas then
-					local ok, buf, instArray = pcall(BufferCodec.serialize, schemas, table.unpack(args, 1, args.n))
-					if ok then
-						return methodEvent:InvokeServer(domainName .. "_Domain", methodName, metadata, buf, instArray)
+				onCancel(function()
+					if reqState[1] == 0 then
+						reqState[1] = 1
+						pcall(task.cancel, timeoutThread)
+						ServiceProxy._clearStreamObservers(requestId)
+						if detachedCancelListener then
+							detachedCancelListener()
+						end
+						rollbackSnapshots(rollbacksBox[1], setRollingBack)
 					end
+				end)
+
+				local ok, resultOrError
+				if argCount == 0 then
+					ok, resultOrError = pcall(invokeDomainRemote0, methodEvent, remoteTarget, methodName, metadata, argSerializer)
+				elseif argCount == 1 then
+					ok, resultOrError = pcall(invokeDomainRemote1, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1)
+				elseif argCount == 2 then
+					ok, resultOrError = pcall(invokeDomainRemote2, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1, a2)
+				else
+					ok, resultOrError = pcall(invokeDomainRemoteN, methodEvent, remoteTarget, methodName, metadata, argSerializer, packedArgs)
 				end
 
-				return methodEvent:InvokeServer(
-					domainName .. "_Domain",
-					methodName,
-					metadata,
-					table.unpack(args, 1, args.n)
-				)
-			end):timeout(DEFAULT_REQUEST_TIMEOUT_SECONDS):finally(function()
-				detachProgress()
+				if reqState[1] ~= 0 then
+					return
+				end
+				reqState[1] = 1
+				pcall(task.cancel, timeoutThread)
+				ServiceProxy._clearStreamObservers(requestId)
 				if detachedCancelListener then
 					detachedCancelListener()
 				end
-			end)
 
-			local withProgressPromise = withProgress(authoritative, function(callback)
-				table.insert(progressCallbacks, callback)
-			end)
-
-			return withProgressPromise:andThen(function(...)
-				local results = table.pack(...)
-				if results.n == 1 and FrameworkError.isError(results[1]) then
-					return Promise.reject(results[1])
-				end
-				if results.n >= 2 and results[1] == nil and FrameworkError.isError(results[2]) then
-					return Promise.reject(results[2])
+				if not ok then
+					rollbackSnapshots(rollbacksBox[1], setRollingBack)
+					reject(resultOrError)
+					return
 				end
 
-				if results.n == 1 and isBufferReturnPacket(results[1]) then
-					local returnSchemas = nil
-					local config = data.config
-					if type(config) == "table" and type(config.returns) == "table" then
-						if isPureSchema(config.returns) then
-							returnSchemas = config.returns
-						else
-							local hydrated = hydrateSchemas(config.returns)
-							if hydrated and isPureSchema(hydrated) then
-								config.returns = hydrated
-								returnSchemas = hydrated
-							end
-						end
-					end
+				local resN = resultOrError.n
+				if resN == 1 and FrameworkError.isError(resultOrError[1]) then
+					rollbackSnapshots(rollbacksBox[1], setRollingBack)
+					reject(resultOrError[1])
+					return
+				end
+				if resN >= 2 and resultOrError[1] == nil and FrameworkError.isError(resultOrError[2]) then
+					rollbackSnapshots(rollbacksBox[1], setRollingBack)
+					reject(resultOrError[2])
+					return
+				end
 
-					if returnSchemas then
-						local packet = results[1]
-						local ok, decoded = pcall(BufferCodec.deserialize, returnSchemas, packet.buf, packet.inst)
-						if not ok then
-							return Promise.reject(FrameworkError.new(
-								FrameworkError.Codes.ValidationError,
-								`failed to decode return payload for {domainName}.{methodName}`
-							))
-						end
-						return table.unpack(decoded, 1, decoded.n)
+				if resN == 1 and isBufferReturnPacket(resultOrError[1]) and returnDeserializer ~= nil then
+					local packet = resultOrError[1]
+					local decOk, decoded = pcall(returnDeserializer, packet.buf, packet.inst)
+					if decOk then
+						resultOrError = decoded
+						resN = decoded.n
+					else
+						rollbackSnapshots(rollbacksBox[1], setRollingBack)
+						reject(FrameworkError.new(
+							FrameworkError.Codes.ValidationError,
+							`failed to decode return payload for {domainName}.{methodName}`
+						))
+						return
 					end
 				end
-				return ...
-			end):catch(function(err)
-				rollbackSnapshots(rollbacks)
-				error(err)
+
+				if cancelToken and cancelToken:isCancelled() then
+					rollbackSnapshots(rollbacksBox[1], setRollingBack)
+					reject(cancelToken:getReason() or "RequestCanceled")
+					return
+				end
+
+				resolve(table.unpack(resultOrError, 1, resN))
 			end)
+
+			ServiceProxy._bindPromiseRequestId(promiseObj, requestId)
+			return promiseObj
 		end
 	end
 
