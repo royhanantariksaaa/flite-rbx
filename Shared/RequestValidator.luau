@@ -185,6 +185,24 @@ local function compileArgListValidator(list: { any }?, prefix: string): ((args: 
 			return c1(args[2])
 		end
 	elseif count == 3 then
+		local k0, v0, r0 = compileSingleValidator(list[1])
+		local k1, v1, r1 = compileSingleValidator(list[2])
+		local k2, v2, r2 = compileSingleValidator(list[3])
+		if k0 == V_TYPE and k1 == V_TYPE and k2 == V_TYPE then
+			return function(args: any): (boolean, string?)
+				local a0, a1, a2 = args[1], args[2], args[3]
+				if typeof(a0) ~= v0 then
+					return false, makeFailMsg(k0, v0, r0, a0, 1, prefix)
+				end
+				if typeof(a1) ~= v1 then
+					return false, makeFailMsg(k1, v1, r1, a1, 2, prefix)
+				end
+				if typeof(a2) ~= v2 then
+					return false, makeFailMsg(k2, v2, r2, a2, 3, prefix)
+				end
+				return true, nil
+			end
+		end
 		local c0 = compileSingleCheckFn(list[1], 1, prefix)
 		local c1 = compileSingleCheckFn(list[2], 2, prefix)
 		local c2 = compileSingleCheckFn(list[3], 3, prefix)
@@ -196,6 +214,28 @@ local function compileArgListValidator(list: { any }?, prefix: string): ((args: 
 			return c2(args[3])
 		end
 	elseif count == 4 then
+		local k0, v0, r0 = compileSingleValidator(list[1])
+		local k1, v1, r1 = compileSingleValidator(list[2])
+		local k2, v2, r2 = compileSingleValidator(list[3])
+		local k3, v3, r3 = compileSingleValidator(list[4])
+		if k0 == V_TYPE and k1 == V_TYPE and k2 == V_TYPE and k3 == V_TYPE then
+			return function(args: any): (boolean, string?)
+				local a0, a1, a2, a3 = args[1], args[2], args[3], args[4]
+				if typeof(a0) ~= v0 then
+					return false, makeFailMsg(k0, v0, r0, a0, 1, prefix)
+				end
+				if typeof(a1) ~= v1 then
+					return false, makeFailMsg(k1, v1, r1, a1, 2, prefix)
+				end
+				if typeof(a2) ~= v2 then
+					return false, makeFailMsg(k2, v2, r2, a2, 3, prefix)
+				end
+				if typeof(a3) ~= v3 then
+					return false, makeFailMsg(k3, v3, r3, a3, 4, prefix)
+				end
+				return true, nil
+			end
+		end
 		local c0 = compileSingleCheckFn(list[1], 1, prefix)
 		local c1 = compileSingleCheckFn(list[2], 2, prefix)
 		local c2 = compileSingleCheckFn(list[3], 3, prefix)
