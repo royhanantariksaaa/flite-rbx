@@ -76,8 +76,31 @@ local function isCancelToken(value: any): boolean
 		and type(value.isCancelled) == "function"
 end
 
--- Module-level pcall target (eliminates per-RPC inner closure allocation)
-local function invokeCompiledRemote(
+local function invokeCompiledRemote0(methodEvent: RemoteFunction, serviceName: string, methodName: string, metadata: any, serializer: any)
+	if serializer then
+		local buf, instArray = serializer()
+		return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
+	end
+	return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata))
+end
+
+local function invokeCompiledRemote1(methodEvent: RemoteFunction, serviceName: string, methodName: string, metadata: any, serializer: any, a1: any)
+	if serializer then
+		local buf, instArray = serializer(a1)
+		return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
+	end
+	return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, a1))
+end
+
+local function invokeCompiledRemote2(methodEvent: RemoteFunction, serviceName: string, methodName: string, metadata: any, serializer: any, a1: any, a2: any)
+	if serializer then
+		local buf, instArray = serializer(a1, a2)
+		return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
+	end
+	return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, a1, a2))
+end
+
+local function invokeCompiledRemoteN(
 	methodEvent: RemoteFunction,
 	serviceName: string,
 	methodName: string,
@@ -90,6 +113,19 @@ local function invokeCompiledRemote(
 		return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
 	end
 	return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, table.unpack(args, 1, args.n)))
+end
+
+-- Module-level timeout handler (0 closure allocation per RPC)
+local function onRpcTimeout(state: { any })
+	if state[1] == 0 then
+		state[1] = 1
+		STREAM_PROGRESS_OBSERVERS[state[2]] = nil
+		local detach = state[4]
+		if detach ~= nil then
+			detach()
+		end
+		state[3]("TimedOut")
+	end
 end
 
 --[=[
@@ -260,19 +296,44 @@ function ServiceProxy.new(
 			local activeSerializer = if serializer ~= false then serializer else nil
 
 			local wrapped = function(...)
-				local args
-				if select("#", ...) > 0 and select(1, ...) == proxy then
-					args = table.pack(select(2, ...))
-				else
-					args = table.pack(...)
-				end
+				local totalN = select("#", ...)
+				local hasSelf = totalN > 0 and select(1, ...) == proxy
+				local argCount = if hasSelf then totalN - 1 else totalN
 
-				local cancelToken = nil
-				local argCount = args.n
-				if argCount > 0 and isCancelToken(args[argCount]) then
-					cancelToken = args[argCount]
-					args[argCount] = nil
-					args.n = argCount - 1
+				-- Zero-table fast path for 0, 1, 2 args (95%+ of all RPCs)
+				local a1: any = nil
+				local a2: any = nil
+				local packedArgs: any = nil
+				local cancelToken: any = nil
+
+				if argCount == 0 then
+					-- nothing to pack
+				elseif argCount == 1 then
+					a1 = if hasSelf then select(2, ...) else select(1, ...)
+					if isCancelToken(a1) then
+						cancelToken = a1
+						a1 = nil
+						argCount = 0
+					end
+				elseif argCount == 2 then
+					if hasSelf then
+						a1, a2 = select(2, ...)
+					else
+						a1, a2 = ...
+					end
+					if isCancelToken(a2) then
+						cancelToken = a2
+						a2 = nil
+						argCount = 1
+					end
+				else
+					packedArgs = if hasSelf then table.pack(select(2, ...)) else table.pack(...)
+					if isCancelToken(packedArgs[argCount]) then
+						cancelToken = packedArgs[argCount]
+						packedArgs[argCount] = nil
+						argCount -= 1
+						packedArgs.n = argCount
+					end
 				end
 
 				if cancelToken and cancelToken:isCancelled() then
@@ -288,30 +349,21 @@ function ServiceProxy.new(
 					cancelTokenId = if cancelToken then cancelToken.id else nil,
 				}
 
-				local detachedCancelListener = nil
+				local detachedCancelListener: (() -> ())? = nil
 				if cancelToken then
 					detachedCancelListener = cancelToken:onCancel(function()
 						signalEvent:FireServer(CONTROL_SERVICE, CONTROL_CANCEL_SIGNAL, cancelToken.id)
 					end)
 				end
 
-				-- Single Promise: handles timeout + cleanup directly (no :timeout() or :finally() wrapper Promises)
+				-- Single Promise: module-level timeout handler (0 timeout closure) + 0-table 0/1/2-arg dispatch
 				local promiseObj = Promise.new(function(resolve, reject, onCancel)
-					local finished = false
-					local timeoutThread = task.delay(DEFAULT_REQUEST_TIMEOUT_SECONDS, function()
-						if not finished then
-							finished = true
-							STREAM_PROGRESS_OBSERVERS[requestId] = nil
-							if detachedCancelListener then
-								detachedCancelListener()
-							end
-							reject("TimedOut")
-						end
-					end)
+					local reqState: { any } = { 0, requestId, reject, detachedCancelListener }
+					local timeoutThread = task.delay(DEFAULT_REQUEST_TIMEOUT_SECONDS, onRpcTimeout, reqState)
 
 					onCancel(function()
-						if not finished then
-							finished = true
+						if reqState[1] == 0 then
+							reqState[1] = 1
 							pcall(task.cancel, timeoutThread)
 							STREAM_PROGRESS_OBSERVERS[requestId] = nil
 							if detachedCancelListener then
@@ -320,20 +372,21 @@ function ServiceProxy.new(
 						end
 					end)
 
-					local ok, resultOrError = pcall(
-						invokeCompiledRemote,
-						methodEvent,
-						serviceName,
-						methodName,
-						metadata,
-						activeSerializer,
-						args
-					)
+					local ok, resultOrError
+					if argCount == 0 then
+						ok, resultOrError = pcall(invokeCompiledRemote0, methodEvent, serviceName, methodName, metadata, activeSerializer)
+					elseif argCount == 1 then
+						ok, resultOrError = pcall(invokeCompiledRemote1, methodEvent, serviceName, methodName, metadata, activeSerializer, a1)
+					elseif argCount == 2 then
+						ok, resultOrError = pcall(invokeCompiledRemote2, methodEvent, serviceName, methodName, metadata, activeSerializer, a1, a2)
+					else
+						ok, resultOrError = pcall(invokeCompiledRemoteN, methodEvent, serviceName, methodName, metadata, activeSerializer, packedArgs)
+					end
 
-					if finished then
+					if reqState[1] ~= 0 then
 						return
 					end
-					finished = true
+					reqState[1] = 1
 					pcall(task.cancel, timeoutThread)
 					STREAM_PROGRESS_OBSERVERS[requestId] = nil
 					if detachedCancelListener then

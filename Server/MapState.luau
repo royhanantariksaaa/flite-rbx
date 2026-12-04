@@ -6,62 +6,86 @@
 
 	Native-C-style per-player reactive state:
 	- Single global shared Player slot registry across ALL MapState instances
-	  (2 Players connections total for the entire server instead of 2 per MapState).
-	- Numeric fast path (`type(default) == "number"`): raw `buffer` (`f64` array, 8B/player)
-	  + `u32` presence bitset (1 bit/player, 0 GC scanning, compiles to native MOVSD).
-	  Seamlessly promotes to a dense Luau array if a non-number or `nil` is ever stored.
-	- Lazy `_customKeys` hash table (0 bytes allocated for pure per-player states).
-	- Zero C++ `IsA("Player")` bridge calls on registered players (`PLAYER_SLOTS[key]`).
-	- Zero redundant `self:get(key)` calls inside `:set()` and `:clear()`.
+	  (0-based `idx0`, 2 Players connections total for the entire server).
+	- Array-only hot layout (`self[1..6]` -> Luau `GETTABLEN` direct offset, 0 hash probes on hot paths):
+	    self[1] : packed u32 header -> bit 0 (0x01): FLAG_NUMERIC | bits 8..23: bufCap
+	    self[2] : current default value
+	    self[3] : storage (single unified `buffer` when numeric, else dense `_playerValues` array)
+	    self[4] : dispatcher (FrameworkSignal)
+	    self[5] : lazy `_customKeys` hash table (nil until non-Player key used)
+	    self[6] : active registry index
+	- Single unified `buffer` memory layout (L1 cache-line co-located):
+	    bytes [0 .. bitsetBytes-1] : u32 presence bitset (1 bit per player; 8B for <=64 players)
+	    bytes [bitsetBytes .. end] : f64 player values (8B per player; compiles to native MOVSD)
+	  Initial capacity = 16 players (136 bytes total; auto-grows geometrically).
+	  Seamlessly promotes to dense Luau array if a non-number or `nil` is written.
 ]=]
 
 local Players = game:GetService("Players")
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
 
 local NONE = newproxy(false)
-local INITIAL_BUF_CAP = 64
+local INITIAL_BUF_CAP = 16
 
--- === GLOBAL SHARED PLAYER SLOT REGISTRY (shared across ALL MapState instances) ===
-local PLAYER_SLOTS: { [Player]: number } = {}
-local SLOT_PLAYERS: { Player } = table.create(INITIAL_BUF_CAP)
+-- Packed header bitmasks in self[1]
+local FLAG_NUMERIC = 0x01
+local CAP_SHIFT = 8
+
+-- Hot array slot indices (GETTABLEN)
+local F_HEADER = 1
+local F_DEFAULT = 2
+local F_STORAGE = 3
+local F_DISPATCHER = 4
+local F_CUSTOM = 5
+local F_ACTIVE_IDX = 6
+
+-- === GLOBAL SHARED PLAYER SLOT REGISTRY (0-based idx0 for zero subtraction) ===
+local PLAYER_SLOTS: { [Player]: number } = {} -- Player -> idx0 (0, 1, 2, ...)
+local SLOT_PLAYERS: { Player } = table.create(INITIAL_BUF_CAP) -- 1-based: [idx0 + 1] -> Player
 local playerCount = 0
 
 local ACTIVE_STATES: { any } = {}
 local activeStateCount = 0
 local registryInitialized = false
 
-local function growNumericBuffers(state: any, minCap: number)
-	local newCap = state._bufCap
+-- Header layout helper: bitset bytes rounded to 8-byte alignment so f64 values stay 8-byte aligned!
+local function bitsetBytesForCap(cap: number): number
+	-- ceil(cap / 64) * 8 bytes (e.g. cap <= 64 -> 8 bytes; cap 65..128 -> 16 bytes)
+	return bit32.rshift(cap + 63, 6) * 8
+end
+
+local function growUnifiedBuffer(state: any, minCap: number)
+	local header = state[F_HEADER]
+	local oldCap = bit32.rshift(header, CAP_SHIFT)
+	local newCap = oldCap
 	while newCap < minCap do
 		newCap *= 2
 	end
-	local newNumBuf = buffer.create(newCap * 8)
-	buffer.copy(newNumBuf, 0, state._numBuf, 0, state._bufCap * 8)
-	local oldBitBytes = bit32.rshift(state._bufCap + 31, 5) * 4
-	local newBitBytes = bit32.rshift(newCap + 31, 5) * 4
-	local newSetBits = buffer.create(newBitBytes)
-	buffer.copy(newSetBits, 0, state._setBits, 0, oldBitBytes)
-	state._numBuf = newNumBuf
-	state._setBits = newSetBits
-	state._bufCap = newCap
+	local oldBitBytes = bitsetBytesForCap(oldCap)
+	local newBitBytes = bitsetBytesForCap(newCap)
+	local oldBuf: buffer = state[F_STORAGE]
+	local newBuf = buffer.create(newBitBytes + newCap * 8)
+	-- Copy presence bitset
+	buffer.copy(newBuf, 0, oldBuf, 0, oldBitBytes)
+	-- Copy f64 values
+	buffer.copy(newBuf, newBitBytes, oldBuf, oldBitBytes, oldCap * 8)
+	state[F_STORAGE] = newBuf
+	state[F_HEADER] = bit32.bor(bit32.lshift(newCap, CAP_SHIFT), FLAG_NUMERIC)
 end
 
 local function promoteToTable(state: any)
+	local cap = bit32.rshift(state[F_HEADER], CAP_SHIFT)
+	local bitBytes = bitsetBytesForCap(cap)
+	local buf: buffer = state[F_STORAGE]
 	local values = table.create(math.max(playerCount, 16))
-	local numBuf = state._numBuf
-	local setBits = state._setBits
-	for slot = 1, playerCount do
-		local idx0 = slot - 1
-		local word = buffer.readu32(setBits, bit32.rshift(idx0, 5) * 4)
+	for idx0 = 0, playerCount - 1 do
+		local word = buffer.readu32(buf, bit32.rshift(idx0, 5) * 4)
 		if bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
-			values[slot] = buffer.readf64(numBuf, idx0 * 8)
+			values[idx0 + 1] = buffer.readf64(buf, bitBytes + idx0 * 8)
 		end
 	end
-	state._isNumeric = false
-	state._numBuf = nil
-	state._setBits = nil
-	state._bufCap = 0
-	state._playerValues = values
+	state[F_HEADER] = 0
+	state[F_STORAGE] = values
 end
 
 local function registerGlobalPlayer(player: Player): number
@@ -69,85 +93,83 @@ local function registerGlobalPlayer(player: Player): number
 	if existing ~= nil then
 		return existing
 	end
-	local slot = playerCount + 1
-	playerCount = slot
-	PLAYER_SLOTS[player] = slot
-	SLOT_PLAYERS[slot] = player
+	local idx0 = playerCount
+	playerCount = idx0 + 1
+	PLAYER_SLOTS[player] = idx0
+	SLOT_PLAYERS[playerCount] = player
 
-	-- Ensure any numeric MapState buffers can hold `slot`
 	for i = 1, activeStateCount do
 		local st = ACTIVE_STATES[i]
-		if st._isNumeric and slot > st._bufCap then
-			growNumericBuffers(st, slot)
+		local h = st[F_HEADER]
+		if bit32.btest(h, FLAG_NUMERIC) and playerCount > bit32.rshift(h, CAP_SHIFT) then
+			growUnifiedBuffer(st, playerCount)
 		end
 	end
-	return slot
+	return idx0
 end
 
 local function unregisterGlobalPlayer(player: Player)
-	local slot = PLAYER_SLOTS[player]
-	if slot == nil then
+	local idx0 = PLAYER_SLOTS[player]
+	if idx0 == nil then
 		return
 	end
 	PLAYER_SLOTS[player] = nil
-	local lastSlot = playerCount
+	local lastIdx0 = playerCount - 1
 
-	if slot ~= lastSlot then
-		local lastPlayer = SLOT_PLAYERS[lastSlot]
-		PLAYER_SLOTS[lastPlayer] = slot
-		SLOT_PLAYERS[slot] = lastPlayer
+	if idx0 ~= lastIdx0 then
+		local lastPlayer = SLOT_PLAYERS[playerCount]
+		PLAYER_SLOTS[lastPlayer] = idx0
+		SLOT_PLAYERS[idx0 + 1] = lastPlayer
 
-		local dstIdx0 = slot - 1
-		local srcIdx0 = lastSlot - 1
-		local dstWordOff = bit32.rshift(dstIdx0, 5) * 4
-		local dstMask = bit32.lshift(1, bit32.band(dstIdx0, 31))
-		local srcWordOff = bit32.rshift(srcIdx0, 5) * 4
-		local srcMask = bit32.lshift(1, bit32.band(srcIdx0, 31))
+		local dstWordOff = bit32.rshift(idx0, 5) * 4
+		local dstMask = bit32.lshift(1, bit32.band(idx0, 31))
+		local srcWordOff = bit32.rshift(lastIdx0, 5) * 4
+		local srcMask = bit32.lshift(1, bit32.band(lastIdx0, 31))
 
 		for i = 1, activeStateCount do
 			local st = ACTIVE_STATES[i]
-			if st._isNumeric then
-				local setBits = st._setBits
-				local srcWord = buffer.readu32(setBits, srcWordOff)
-				local srcHas = bit32.btest(srcWord, srcMask)
-				-- Clear source bit
-				if srcHas then
-					buffer.writeu32(setBits, srcWordOff, bit32.band(srcWord, bit32.bnot(srcMask)))
-					buffer.writef64(st._numBuf, dstIdx0 * 8, buffer.readf64(st._numBuf, srcIdx0 * 8))
-					local dstWord = buffer.readu32(setBits, dstWordOff)
-					buffer.writeu32(setBits, dstWordOff, bit32.bor(dstWord, dstMask))
+			local h = st[F_HEADER]
+			if bit32.btest(h, FLAG_NUMERIC) then
+				local buf: buffer = st[F_STORAGE]
+				local bitBytes = bitsetBytesForCap(bit32.rshift(h, CAP_SHIFT))
+				local srcWord = buffer.readu32(buf, srcWordOff)
+				if bit32.btest(srcWord, srcMask) then
+					buffer.writeu32(buf, srcWordOff, bit32.band(srcWord, bit32.bnot(srcMask)))
+					buffer.writef64(buf, bitBytes + idx0 * 8, buffer.readf64(buf, bitBytes + lastIdx0 * 8))
+					local dstWord = buffer.readu32(buf, dstWordOff)
+					buffer.writeu32(buf, dstWordOff, bit32.bor(dstWord, dstMask))
 				else
-					local dstWord = buffer.readu32(setBits, dstWordOff)
+					local dstWord = buffer.readu32(buf, dstWordOff)
 					if bit32.btest(dstWord, dstMask) then
-						buffer.writeu32(setBits, dstWordOff, bit32.band(dstWord, bit32.bnot(dstMask)))
+						buffer.writeu32(buf, dstWordOff, bit32.band(dstWord, bit32.bnot(dstMask)))
 					end
 				end
 			else
-				local pv = st._playerValues
-				pv[slot] = pv[lastSlot]
-				pv[lastSlot] = nil
+				local pv = st[F_STORAGE]
+				pv[idx0 + 1] = pv[lastIdx0 + 1]
+				pv[lastIdx0 + 1] = nil
 			end
 		end
 	else
-		local idx0 = lastSlot - 1
-		local wordOff = bit32.rshift(idx0, 5) * 4
-		local mask = bit32.lshift(1, bit32.band(idx0, 31))
+		local wordOff = bit32.rshift(lastIdx0, 5) * 4
+		local mask = bit32.lshift(1, bit32.band(lastIdx0, 31))
 		for i = 1, activeStateCount do
 			local st = ACTIVE_STATES[i]
-			if st._isNumeric then
-				local setBits = st._setBits
-				local word = buffer.readu32(setBits, wordOff)
+			local h = st[F_HEADER]
+			if bit32.btest(h, FLAG_NUMERIC) then
+				local buf: buffer = st[F_STORAGE]
+				local word = buffer.readu32(buf, wordOff)
 				if bit32.btest(word, mask) then
-					buffer.writeu32(setBits, wordOff, bit32.band(word, bit32.bnot(mask)))
+					buffer.writeu32(buf, wordOff, bit32.band(word, bit32.bnot(mask)))
 				end
 			else
-				st._playerValues[lastSlot] = nil
+				st[F_STORAGE][lastIdx0 + 1] = nil
 			end
 		end
 	end
 
-	SLOT_PLAYERS[lastSlot] = nil
-	playerCount = lastSlot - 1
+	SLOT_PLAYERS[playerCount] = nil
+	playerCount = lastIdx0
 end
 
 local function ensureRegistry()
@@ -164,6 +186,9 @@ end
 
 local MapState = {}
 MapState.__index = MapState
+MapState.isState = true
+MapState._replicateToClients = true
+
 local warnedAliases = {}
 
 local function isPlayer(key: any): boolean
@@ -180,39 +205,31 @@ end
 function MapState.new(globalEvent: RemoteEvent, serviceName: string, fieldName: string, default: any)
 	ensureRegistry()
 
-	local isNum = type(default) == "number"
-	local bufCap = 0
-	local numBuf: buffer? = nil
-	local setBits: buffer? = nil
-	local playerValues: { any }? = nil
+	local dispatcher = FrameworkSignal.new(globalEvent, serviceName, fieldName)
+	local self: any = table.create(6)
+	self[F_DEFAULT] = default
+	self[F_DISPATCHER] = dispatcher
 
-	if isNum then
-		bufCap = INITIAL_BUF_CAP
-		while bufCap < playerCount do
-			bufCap *= 2
+	if type(default) == "number" then
+		local cap = INITIAL_BUF_CAP
+		while cap < playerCount do
+			cap *= 2
 		end
-		numBuf = buffer.create(bufCap * 8)
-		setBits = buffer.create(bit32.rshift(bufCap + 31, 5) * 4)
+		local bitBytes = bitsetBytesForCap(cap)
+		self[F_HEADER] = bit32.bor(bit32.lshift(cap, CAP_SHIFT), FLAG_NUMERIC)
+		self[F_STORAGE] = buffer.create(bitBytes + cap * 8)
 	else
-		playerValues = {}
+		self[F_HEADER] = 0
+		self[F_STORAGE] = {}
 	end
 
 	activeStateCount += 1
-	local self = setmetatable({
-		isState = true,
-		_replicateToClients = true,
-		_dispatcher = FrameworkSignal.new(globalEvent, serviceName, fieldName),
-		_default = default,
-		_value = default,
-		_isNumeric = isNum,
-		_bufCap = bufCap,
-		_numBuf = numBuf,
-		_setBits = setBits,
-		_playerValues = playerValues,
-		_customKeys = nil :: { [any]: any }?,
-		_activeIdx = activeStateCount,
-	}, MapState)
+	self[F_ACTIVE_IDX] = activeStateCount
+	-- Minimal compatibility fields read by MetadataPublisher / ComputedState (2 hash nodes only)
+	self._default = default
+	self._dispatcher = dispatcher
 
+	setmetatable(self, MapState)
 	ACTIVE_STATES[activeStateCount] = self
 	return self
 end
@@ -220,59 +237,64 @@ end
 -- Setters
 --[=[ Set the fallback value for ALL unassigned keys. ]=]
 function MapState:setDefault(value: any)
-	local oldValue = self._value
-	self._value = value
+	local oldValue = self[F_DEFAULT]
+	self[F_DEFAULT] = value
+	local dispatcher = self[F_DISPATCHER]
+	local h = self[F_HEADER]
 
-	if self._isNumeric then
-		local setBits = self._setBits
-		for slot = 1, playerCount do
-			local idx0 = slot - 1
-			local word = buffer.readu32(setBits, bit32.rshift(idx0, 5) * 4)
+	if bit32.btest(h, FLAG_NUMERIC) then
+		local buf: buffer = self[F_STORAGE]
+		for idx0 = 0, playerCount - 1 do
+			local word = buffer.readu32(buf, bit32.rshift(idx0, 5) * 4)
 			if not bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
-				self._dispatcher:fireClient(SLOT_PLAYERS[slot], value)
+				dispatcher:fireClient(SLOT_PLAYERS[idx0 + 1], value)
 			end
 		end
 	else
-		local playerValues = self._playerValues
+		local pv = self[F_STORAGE]
 		for slot = 1, playerCount do
-			if playerValues[slot] == nil then
-				self._dispatcher:fireClient(SLOT_PLAYERS[slot], value)
+			if pv[slot] == nil then
+				dispatcher:fireClient(SLOT_PLAYERS[slot], value)
 			end
 		end
 	end
 
 	if oldValue ~= value then
-		self._dispatcher:fire(value, oldValue, nil)
+		dispatcher:fire(value, oldValue, nil)
 	end
 end
 
 --[=[ Set a custom value for a specific key (e.g. Player). ]=]
 function MapState:set(key: any, value: any)
-	local slot = PLAYER_SLOTS[key]
-	if slot == nil and isPlayer(key) then
-		slot = registerGlobalPlayer(key)
+	local idx0 = PLAYER_SLOTS[key]
+	if idx0 == nil and isPlayer(key) then
+		idx0 = registerGlobalPlayer(key)
 	end
 
-	if slot ~= nil then
-		local oldValue: any
-		if self._isNumeric then
+	local dispatcher = self[F_DISPATCHER]
+
+	if idx0 ~= nil then
+		local h = self[F_HEADER]
+		if bit32.btest(h, FLAG_NUMERIC) then
 			if type(value) == "number" then
-				local idx0 = slot - 1
+				local buf: buffer = self[F_STORAGE]
+				local cap = bit32.rshift(h, CAP_SHIFT)
+				local bitBytes = if cap <= 64 then 8 else bitsetBytesForCap(cap)
 				local wordOff = bit32.rshift(idx0, 5) * 4
 				local mask = bit32.lshift(1, bit32.band(idx0, 31))
-				local setBits = self._setBits
-				local numBuf = self._numBuf
-				local word = buffer.readu32(setBits, wordOff)
+				local valOff = bitBytes + idx0 * 8
+				local word = buffer.readu32(buf, wordOff)
+				local oldValue: any
 				if bit32.btest(word, mask) then
-					oldValue = buffer.readf64(numBuf, idx0 * 8)
+					oldValue = buffer.readf64(buf, valOff)
 				else
-					oldValue = self._value
-					buffer.writeu32(setBits, wordOff, bit32.bor(word, mask))
+					oldValue = self[F_DEFAULT]
+					buffer.writeu32(buf, wordOff, bit32.bor(word, mask))
 				end
-				buffer.writef64(numBuf, idx0 * 8, value)
-				self._dispatcher:fireClient(key, value)
+				buffer.writef64(buf, valOff, value)
+				dispatcher:fireClient(key, value)
 				if oldValue ~= value then
-					self._dispatcher:fire(value, oldValue, key)
+					dispatcher:fire(value, oldValue, key)
 				end
 				return
 			else
@@ -280,27 +302,28 @@ function MapState:set(key: any, value: any)
 			end
 		end
 
-		local pv = self._playerValues
+		local pv = self[F_STORAGE]
+		local slot = idx0 + 1
 		local rawOld = pv[slot]
-		oldValue = if rawOld == nil then self._value elseif rawOld == NONE then nil else rawOld
+		local oldValue = if rawOld == nil then self[F_DEFAULT] elseif rawOld == NONE then nil else rawOld
 		pv[slot] = if value == nil then NONE else value
-		self._dispatcher:fireClient(key, value)
+		dispatcher:fireClient(key, value)
 		if oldValue ~= value then
-			self._dispatcher:fire(value, oldValue, key)
+			dispatcher:fire(value, oldValue, key)
 		end
 		return
 	end
 
-	local customKeys = self._customKeys
+	local customKeys = self[F_CUSTOM]
 	if customKeys == nil then
 		customKeys = {}
-		self._customKeys = customKeys
+		self[F_CUSTOM] = customKeys
 	end
 	local rawOld = customKeys[key]
-	local oldValue = if rawOld == nil then self._value elseif rawOld == NONE then nil else rawOld
+	local oldValue = if rawOld == nil then self[F_DEFAULT] elseif rawOld == NONE then nil else rawOld
 	customKeys[key] = if value == nil then NONE else value
 	if oldValue ~= value then
-		self._dispatcher:fire(value, oldValue, key)
+		dispatcher:fire(value, oldValue, key)
 	end
 end
 
@@ -329,41 +352,47 @@ end
 -- Clearing
 --[=[ Clear a specific key. It reverts to the fallback default. ]=]
 function MapState:clear(key: any)
-	local slot = PLAYER_SLOTS[key]
-	if slot ~= nil then
-		if self._isNumeric then
-			local idx0 = slot - 1
+	local idx0 = PLAYER_SLOTS[key]
+	local dispatcher = self[F_DISPATCHER]
+	local defVal = self[F_DEFAULT]
+
+	if idx0 ~= nil then
+		local h = self[F_HEADER]
+		if bit32.btest(h, FLAG_NUMERIC) then
+			local buf: buffer = self[F_STORAGE]
 			local wordOff = bit32.rshift(idx0, 5) * 4
 			local mask = bit32.lshift(1, bit32.band(idx0, 31))
-			local setBits = self._setBits
-			local word = buffer.readu32(setBits, wordOff)
+			local word = buffer.readu32(buf, wordOff)
 			if not bit32.btest(word, mask) then
 				return
 			end
-			local oldValue = buffer.readf64(self._numBuf, idx0 * 8)
-			buffer.writeu32(setBits, wordOff, bit32.band(word, bit32.bnot(mask)))
-			self._dispatcher:fireClient(key, self._value)
-			if oldValue ~= self._value then
-				self._dispatcher:fire(self._value, oldValue, key)
+			local cap = bit32.rshift(h, CAP_SHIFT)
+			local bitBytes = if cap <= 64 then 8 else bitsetBytesForCap(cap)
+			local oldValue = buffer.readf64(buf, bitBytes + idx0 * 8)
+			buffer.writeu32(buf, wordOff, bit32.band(word, bit32.bnot(mask)))
+			dispatcher:fireClient(key, defVal)
+			if oldValue ~= defVal then
+				dispatcher:fire(defVal, oldValue, key)
 			end
 			return
 		end
 
-		local pv = self._playerValues
+		local pv = self[F_STORAGE]
+		local slot = idx0 + 1
 		local rawOld = pv[slot]
 		if rawOld == nil then
 			return
 		end
 		local oldValue = if rawOld == NONE then nil else rawOld
 		pv[slot] = nil
-		self._dispatcher:fireClient(key, self._value)
-		if oldValue ~= self._value then
-			self._dispatcher:fire(self._value, oldValue, key)
+		dispatcher:fireClient(key, defVal)
+		if oldValue ~= defVal then
+			dispatcher:fire(defVal, oldValue, key)
 		end
 		return
 	end
 
-	local customKeys = self._customKeys
+	local customKeys = self[F_CUSTOM]
 	if customKeys == nil then
 		return
 	end
@@ -373,8 +402,8 @@ function MapState:clear(key: any)
 	end
 	local oldValue = if rawOld == NONE then nil else rawOld
 	customKeys[key] = nil
-	if oldValue ~= self._value then
-		self._dispatcher:fire(self._value, oldValue, key)
+	if oldValue ~= defVal then
+		dispatcher:fire(defVal, oldValue, key)
 	end
 end
 
@@ -385,38 +414,44 @@ end
 
 --[=[ Clear ALL keys. Everything reverts to the fallback default. ]=]
 function MapState:clearAll()
-	local customKeys = self._customKeys
+	local customKeys = self[F_CUSTOM]
 	local hadKeys = playerCount > 0 or (customKeys ~= nil and next(customKeys) ~= nil)
-	if self._isNumeric then
-		buffer.fill(self._setBits, 0, 0)
+	local h = self[F_HEADER]
+	if bit32.btest(h, FLAG_NUMERIC) then
+		local bitBytes = bitsetBytesForCap(bit32.rshift(h, CAP_SHIFT))
+		buffer.fill(self[F_STORAGE], 0, 0, bitBytes)
 	else
-		table.clear(self._playerValues)
+		table.clear(self[F_STORAGE])
 	end
 	if customKeys ~= nil then
 		table.clear(customKeys)
 	end
-	self._dispatcher:fireAllClients(self._value)
+	local dispatcher = self[F_DISPATCHER]
+	local defVal = self[F_DEFAULT]
+	dispatcher:fireAllClients(defVal)
 	if hadKeys then
-		self._dispatcher:fire(self._value, nil, nil)
+		dispatcher:fire(defVal, nil, nil)
 	end
 end
 
 -- Getters
 --[=[ Get the current value for a key. Returns the specific key value if set, else the fallback default. ]=]
 function MapState:get(key: any): any
-	local slot = PLAYER_SLOTS[key]
-	if slot ~= nil then
-		if self._isNumeric then
-			local idx0 = slot - 1
-			local word = buffer.readu32(self._setBits, bit32.rshift(idx0, 5) * 4)
-			if bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
-				return buffer.readf64(self._numBuf, idx0 * 8)
+	local idx0 = PLAYER_SLOTS[key]
+	if idx0 ~= nil then
+		local h = self[F_HEADER]
+		if bit32.btest(h, FLAG_NUMERIC) then
+			local buf: buffer = self[F_STORAGE]
+			if bit32.btest(buffer.readu32(buf, bit32.rshift(idx0, 5) * 4), bit32.lshift(1, bit32.band(idx0, 31))) then
+				local cap = bit32.rshift(h, CAP_SHIFT)
+				local bitBytes = if cap <= 64 then 8 else bitsetBytesForCap(cap)
+				return buffer.readf64(buf, bitBytes + idx0 * 8)
 			end
-			return self._value
+			return self[F_DEFAULT]
 		end
-		local val = self._playerValues[slot]
+		local val = self[F_STORAGE][idx0 + 1]
 		if val == nil then
-			return self._value
+			return self[F_DEFAULT]
 		end
 		if val == NONE then
 			return nil
@@ -424,13 +459,13 @@ function MapState:get(key: any): any
 		return val
 	end
 
-	local customKeys = self._customKeys
+	local customKeys = self[F_CUSTOM]
 	if customKeys == nil then
-		return self._value
+		return self[F_DEFAULT]
 	end
 	local val = customKeys[key]
 	if val == nil then
-		return self._value
+		return self[F_DEFAULT]
 	end
 	if val == NONE then
 		return nil
@@ -446,36 +481,35 @@ end
 -- Iteration & Observation
 --[=[ Returns an iterator over all keys with explicit overrides and their values. ]=]
 function MapState:getEach()
-	local slot = 0
+	local idx0 = -1
 	local count = playerCount
-	local isNum = self._isNumeric
-	local numBuf = self._numBuf
-	local setBits = self._setBits
-	local playerValues = self._playerValues
-	local customKeys = self._customKeys
+	local h = self[F_HEADER]
+	local isNum = bit32.btest(h, FLAG_NUMERIC)
+	local storage = self[F_STORAGE]
+	local bitBytes = if isNum then bitsetBytesForCap(bit32.rshift(h, CAP_SHIFT)) else 0
+	local customKeys = self[F_CUSTOM]
 	local customKey = nil
 	local doingCustom = false
 
 	return function()
 		if not doingCustom then
 			if isNum then
-				while slot < count do
-					slot += 1
-					local idx0 = slot - 1
-					local word = buffer.readu32(setBits, bit32.rshift(idx0, 5) * 4)
+				while idx0 + 1 < count do
+					idx0 += 1
+					local word = buffer.readu32(storage, bit32.rshift(idx0, 5) * 4)
 					if bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
-						return SLOT_PLAYERS[slot], buffer.readf64(numBuf, idx0 * 8)
+						return SLOT_PLAYERS[idx0 + 1], buffer.readf64(storage, bitBytes + idx0 * 8)
 					end
 				end
 			else
-				while slot < count do
-					slot += 1
-					local val = playerValues[slot]
+				while idx0 + 1 < count do
+					idx0 += 1
+					local val = storage[idx0 + 1]
 					if val ~= nil then
 						if val == NONE then
 							val = nil
 						end
-						return SLOT_PLAYERS[slot], val
+						return SLOT_PLAYERS[idx0 + 1], val
 					end
 				end
 			end
@@ -498,7 +532,7 @@ function MapState:observe(key: any, callback: (any, any) -> ())
 	local lastValue = self:get(key)
 	task.defer(callback, lastValue, nil)
 
-	local connection = self._dispatcher:connect(function(_: any, _: any, changedKey: any)
+	local connection = self[F_DISPATCHER]:connect(function(_: any, _: any, changedKey: any)
 		if changedKey == nil or changedKey == key then
 			local currentValue = self:get(key)
 			if currentValue ~= lastValue then
@@ -517,26 +551,25 @@ end
 -- Cleanup
 --[=[ Destroy the MapState. Unregisters from the global slot registry and cleans up signal. ]=]
 function MapState:destroy()
-	local idx = self._activeIdx
+	local idx = self[F_ACTIVE_IDX]
 	if idx ~= nil then
-		self._activeIdx = nil
+		self[F_ACTIVE_IDX] = nil
 		if idx ~= activeStateCount then
 			local last = ACTIVE_STATES[activeStateCount]
 			ACTIVE_STATES[idx] = last
-			last._activeIdx = idx
+			last[F_ACTIVE_IDX] = idx
 		end
 		ACTIVE_STATES[activeStateCount] = nil
 		activeStateCount -= 1
 	end
-	if self._playerValues ~= nil then
-		table.clear(self._playerValues)
+	if not bit32.btest(self[F_HEADER], FLAG_NUMERIC) and self[F_STORAGE] ~= nil then
+		table.clear(self[F_STORAGE])
 	end
-	if self._customKeys ~= nil then
-		table.clear(self._customKeys)
+	if self[F_CUSTOM] ~= nil then
+		table.clear(self[F_CUSTOM])
 	end
-	self._numBuf = nil
-	self._setBits = nil
-	self._dispatcher:destroy()
+	self[F_STORAGE] = nil
+	self[F_DISPATCHER]:destroy()
 end
 
 return MapState
