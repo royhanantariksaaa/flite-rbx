@@ -70,9 +70,11 @@ function RequestContext:error(code: string, message: string, details: any?)
 end
 
 function RequestContext:pushProgress(progressPayload: any)
-	if self.metadata == nil or type(self.metadata.requestId) ~= "string" then return end
+	if self.metadata == nil then return end
+	local reqId = self.metadata.requestId
+	if type(reqId) ~= "number" and type(reqId) ~= "string" then return end
 	if not self:assertActive() then return end
-	_signalEvent:FireClient(self.player, STREAM_SERVICE, STREAM_PROGRESS_SIGNAL, self.metadata.requestId, progressPayload)
+	_signalEvent:FireClient(self.player, STREAM_SERVICE, STREAM_PROGRESS_SIGNAL, reqId, progressPayload)
 end
 
 --[=[

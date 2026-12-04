@@ -1,10 +1,15 @@
+--!native
 --!optimize 2
 --[=[
 	@module ServiceProxy
 	@within Flite
 
-	ServiceProxy
-	Client-side proxy returned by scope:useServer().
+	Native-C-style client-side proxy returned by scope:useServer().
+	- Monotonic integer requestId (0 HttpService:GenerateGUID C++ bridge calls).
+	- Compiled BufferCodec serializers/deserializers cached once per method.
+	- Single Promise per RPC (no `:timeout()` or `:finally()` wrapper Promises).
+	- Zero hash-part mutation on Promise nodes (`onProgress` via shared prototype + weak side-table).
+	- Lazy `STREAM_PROGRESS_OBSERVERS` (0 observer tables unless `:onProgress()` is called).
 ]=]
 
 local ClientSignalProxy = require(script.Parent.ClientSignalProxy)
@@ -17,9 +22,33 @@ local HttpService = game:GetService("HttpService")
 local ServiceProxy = {}
 local CONTROL_SERVICE = "__FrameworkControl"
 local CONTROL_CANCEL_SIGNAL = "CancelRequest"
-local STREAM_PROGRESS_OBSERVERS = {}
+local STREAM_PROGRESS_OBSERVERS: { [number | string]: { (any) -> () } } = {}
+local PROMISE_REQ_ID: { [any]: number } = setmetatable({} :: any, { __mode = "k" })
 local DEFAULT_REQUEST_TIMEOUT_SECONDS = 15
+local DEFAULT_REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_SECONDS * 1000
 local BUFFER_RETURN_TAG = "__frameworkBufferReturn"
+
+local nextRequestId = 0
+
+-- Attach shared `onProgress` method ONCE on Promise prototype so RPC Promises
+-- stay 100% array-only (0 hash nodes, 0 per-RPC closures, 0 pcall wrappers).
+if (Promise :: any).onProgress == nil then
+	(Promise :: any).onProgress = function(self: any, callback: (any) -> ())
+		if type(callback) == "function" then
+			local reqId = PROMISE_REQ_ID[self]
+			if reqId ~= nil then
+				local observers = STREAM_PROGRESS_OBSERVERS[reqId]
+				if observers == nil then
+					observers = { callback }
+					STREAM_PROGRESS_OBSERVERS[reqId] = observers
+				else
+					observers[#observers + 1] = callback
+				end
+			end
+		end
+		return self
+	end
+end
 
 local function isBufferReturnPacket(value: any): boolean
 	return type(value) == "table"
@@ -29,7 +58,7 @@ local function isBufferReturnPacket(value: any): boolean
 end
 
 local function hydrateSchemas(typeDefs: { any }): { any }?
-	local reconstructed = {}
+	local reconstructed = table.create(#typeDefs)
 	for i, def in ipairs(typeDefs) do
 		local schema = t.load(def)
 		if not schema then
@@ -47,84 +76,56 @@ local function isCancelToken(value: any): boolean
 		and type(value.isCancelled) == "function"
 end
 
-local function withProgress(promiseObj: any, attachFn: (callback: (any) -> ()) -> ())
-	local assigned = pcall(function()
-		promiseObj.onProgress = function(_, callback)
-			if type(callback) == "function" then
-				attachFn(callback)
-			end
-			return promiseObj
-		end
-	end)
-
-	if assigned then
-		return promiseObj
+-- Module-level pcall target (eliminates per-RPC inner closure allocation)
+local function invokeCompiledRemote(
+	methodEvent: RemoteFunction,
+	serviceName: string,
+	methodName: string,
+	metadata: any,
+	serializer: any,
+	args: any
+)
+	if serializer then
+		local buf, instArray = serializer(table.unpack(args, 1, args.n))
+		return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
 	end
-
-	local wrapper = {}
-	--[=[
-	Registers a progress callback on a wrapped Promise-like request.
-	@param callback Receives progress payloads for the in-flight request.
-	@return self
-]=]
-	function wrapper:onProgress(callback)
-		if type(callback) == "function" then
-			attachFn(callback)
-		end
-		return self
-	end
-
-	setmetatable(wrapper, {
-		__index = function(_, key)
-			local value = promiseObj[key]
-			if type(value) == "function" then
-				return function(_, ...)
-					return value(promiseObj, ...)
-				end
-			end
-			return value
-		end,
-	})
-
-	return wrapper
+	return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, table.unpack(args, 1, args.n)))
 end
 
 --[=[
 	Dispatches streamed progress payloads to observers for an active request.
-	@param requestId requestId: string
+	@param requestId requestId: number | string
 	@param payload payload: any
 ]=]
-function ServiceProxy.dispatchStreamProgress(requestId: string, payload: any)
+function ServiceProxy.dispatchStreamProgress(requestId: number | string, payload: any)
 	local observers = STREAM_PROGRESS_OBSERVERS[requestId]
-	if not observers then
+	if observers == nil then
 		return
 	end
-
-	for _, callback in ipairs(observers) do
-		callback(payload)
+	for i = 1, #observers do
+		observers[i](payload)
 	end
 end
 
 --[=[
 	Registers a progress observer for a streamed request and returns a cleanup callback.
-	@param requestId requestId: string
+	@param requestId requestId: number | string
 	@param callback Receives streamed progress payloads.
 	@return () -> ()
 ]=]
-function ServiceProxy.registerStreamObserver(requestId: string, callback: (any) -> ())
+function ServiceProxy.registerStreamObserver(requestId: number | string, callback: (any) -> ())
 	local observers = STREAM_PROGRESS_OBSERVERS[requestId]
-	if not observers then
-		observers = {}
+	if observers == nil then
+		observers = { callback }
 		STREAM_PROGRESS_OBSERVERS[requestId] = observers
+	else
+		observers[#observers + 1] = callback
 	end
-	table.insert(observers, callback)
 
 	return function()
-		for i, fn in ipairs(observers) do
-			if fn == callback then
-				table.remove(observers, i)
-				break
-			end
+		local idx = table.find(observers, callback)
+		if idx ~= nil then
+			table.remove(observers, idx)
 		end
 		if #observers == 0 then
 			STREAM_PROGRESS_OBSERVERS[requestId] = nil
@@ -134,22 +135,6 @@ end
 
 --[=[
 	Creates a client service proxy from replicated service metadata.
-	@param scope Weave scope that owns replicated state values.
-	@param serviceName Name of the service being proxied.
-	@param serviceFolder Replicated service metadata folder.
-	@param fieldDefaults Default state values by field name.
-	@param stateFields Replicated state field names.
-	@param signalNames Replicated signal names.
-	@param unreliableSignals Set of signal names that should use the unreliable remote.
-	@param methodNames Exposed service method names.
-	@param stateEvent RemoteEvent used for state replication.
-	@param signalEvent RemoteEvent used for reliable signals.
-	@param unreliableSignalEvent UnreliableRemoteEvent used for unreliable signals.
-	@param methodEvent RemoteFunction used for method calls.
-	@param signalSchemaDefs Optional signal argument schemas.
-	@param methodSchemaDefs Optional method argument schemas.
-	@param methodReturnSchemaDefs Optional method return schemas.
-	@return any
 ]=]
 function ServiceProxy.new(
 	scope: any,
@@ -174,16 +159,14 @@ function ServiceProxy.new(
 	local seenStateFields = {}
 	for _, fieldName in stateFields do
 		seenStateFields[fieldName] = true
-		local value = scope.Value(fieldDefaults[fieldName])
-		proxy[fieldName] = value
-		table.insert(fieldsToRequest, fieldName)
+		proxy[fieldName] = scope.Value(fieldDefaults[fieldName])
+		fieldsToRequest[#fieldsToRequest + 1] = fieldName
 	end
 
 	for fieldName, defaultValue in fieldDefaults do
 		if not seenStateFields[fieldName] then
-			local value = scope.Value(defaultValue)
-			proxy[fieldName] = value
-			table.insert(fieldsToRequest, fieldName)
+			proxy[fieldName] = scope.Value(defaultValue)
+			fieldsToRequest[#fieldsToRequest + 1] = fieldName
 		end
 	end
 
@@ -196,20 +179,9 @@ function ServiceProxy.new(
 		end
 	end
 	if parsedSignalSchemas then
-		local parsed = parsedSignalSchemas
-		for signalName, typeDefs in pairs(parsed) do
-			local reconstructed = {}
-			local isComplete = true
-			for i, def in ipairs(typeDefs) do
-				local schema = t.load(def)
-				if schema then
-					reconstructed[i] = schema
-				else
-					isComplete = false
-					break
-				end
-			end
-			if isComplete then
+		for signalName, typeDefs in pairs(parsedSignalSchemas) do
+			local reconstructed = hydrateSchemas(typeDefs)
+			if reconstructed then
 				signalSchemasMap[signalName] = reconstructed
 			end
 		end
@@ -229,10 +201,11 @@ function ServiceProxy.new(
 		knownMethods[methodName] = true
 	end
 
-	local rawMethodSchemas = {}
-	local resolvedMethodSchemas = {}
-	local rawMethodReturnSchemas = {}
-	local resolvedMethodReturnSchemas = {}
+	local rawMethodSchemas: { [string]: { any } } = {}
+	local compiledSerializers: { [string]: any } = {}
+	local rawMethodReturnSchemas: { [string]: { any } } = {}
+	local compiledDeserializers: { [string]: any } = {}
+
 	local parsedMethodSchemas = methodSchemaDefs
 	if parsedMethodSchemas == nil then
 		local encodedSchemas = serviceFolder:GetAttribute("_methodSchemas")
@@ -241,8 +214,7 @@ function ServiceProxy.new(
 		end
 	end
 	if parsedMethodSchemas then
-		local parsed = parsedMethodSchemas
-		for methodName, typeDefs in pairs(parsed) do
+		for methodName, typeDefs in pairs(parsedMethodSchemas) do
 			knownMethods[methodName] = true
 			rawMethodSchemas[methodName] = typeDefs
 		end
@@ -268,6 +240,25 @@ function ServiceProxy.new(
 				warn(`[Framework] ServiceProxy "{serviceName}": unknown field "{methodName}" (possible typo)`)
 			end
 
+			-- Resolve & compile serializer once per method on first access
+			local serializer = compiledSerializers[methodName]
+			if serializer == nil then
+				local typeDefs = rawMethodSchemas[methodName]
+				if typeDefs then
+					local hydrated = hydrateSchemas(typeDefs)
+					if hydrated then
+						serializer = BufferCodec.compileSerializer(hydrated)
+					else
+						warn(`[Framework] Unknown schema definition for {serviceName}.{methodName}. Falling back to uncompressed packets.`)
+						serializer = false
+					end
+				else
+					serializer = false
+				end
+				compiledSerializers[methodName] = serializer
+			end
+			local activeSerializer = if serializer ~= false then serializer else nil
+
 			local wrapped = function(...)
 				local args
 				if select("#", ...) > 0 and select(1, ...) == proxy then
@@ -275,29 +266,27 @@ function ServiceProxy.new(
 				else
 					args = table.pack(...)
 				end
+
 				local cancelToken = nil
-				if args.n > 0 and isCancelToken(args[args.n]) then
-					cancelToken = args[args.n]
-					args[args.n] = nil
-					args.n -= 1
+				local argCount = args.n
+				if argCount > 0 and isCancelToken(args[argCount]) then
+					cancelToken = args[argCount]
+					args[argCount] = nil
+					args.n = argCount - 1
 				end
 
 				if cancelToken and cancelToken:isCancelled() then
 					return Promise.reject(cancelToken:getReason() or "RequestCanceled")
 				end
 
-				local requestId = HttpService:GenerateGUID(false)
+				nextRequestId += 1
+				local requestId = nextRequestId
 				local metadata = {
 					__frameworkMeta = true,
 					requestId = requestId,
-					timeoutMs = DEFAULT_REQUEST_TIMEOUT_SECONDS * 1000,
+					timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+					cancelTokenId = if cancelToken then cancelToken.id else nil,
 				}
-				if cancelToken then
-					metadata.cancelTokenId = cancelToken.id
-				end
-
-				local progressObservers = {}
-				STREAM_PROGRESS_OBSERVERS[requestId] = progressObservers
 
 				local detachedCancelListener = nil
 				if cancelToken then
@@ -306,71 +295,85 @@ function ServiceProxy.new(
 					end)
 				end
 
-				local promiseObj = Promise.new(function(resolve, reject)
-					local ok, resultOrError = pcall(function()
-						local schemas = resolvedMethodSchemas[methodName]
-						if schemas == nil then
-							local typeDefs = rawMethodSchemas[methodName]
-							if typeDefs then
-								local reconstructed = {}
-								local isComplete = true
-								for i, def in ipairs(typeDefs) do
-									local schema = t.load(def)
-									if schema then
-										reconstructed[i] = schema
-									else
-										warn(`[Framework] Unknown schema definition for {serviceName}.{methodName}. Falling back to uncompressed packets.`)
-										isComplete = false
-										break
-									end
-								end
+				-- Single Promise: handles timeout + cleanup directly (no :timeout() or :finally() wrapper Promises)
+				local promiseObj = Promise.new(function(resolve, reject, onCancel)
+					local finished = false
+					local timeoutThread = task.delay(DEFAULT_REQUEST_TIMEOUT_SECONDS, function()
+						if not finished then
+							finished = true
+							STREAM_PROGRESS_OBSERVERS[requestId] = nil
+							if detachedCancelListener then
+								detachedCancelListener()
+							end
+							reject("TimedOut")
+						end
+					end)
 
-								schemas = if isComplete then reconstructed else false
-								resolvedMethodSchemas[methodName] = schemas
+					onCancel(function()
+						if not finished then
+							finished = true
+							pcall(task.cancel, timeoutThread)
+							STREAM_PROGRESS_OBSERVERS[requestId] = nil
+							if detachedCancelListener then
+								detachedCancelListener()
 							end
 						end
-
-						if schemas and schemas ~= false then
-							local schemaDefs = schemas :: { any }
-							local buf, instArray = BufferCodec.serialize(schemaDefs, table.unpack(args, 1, args.n))
-							return table.pack(methodEvent:InvokeServer(serviceName, methodName, metadata, buf, instArray))
-						end
-
-						return table.pack(
-							methodEvent:InvokeServer(serviceName, methodName, metadata, table.unpack(args, 1, args.n))
-						)
 					end)
+
+					local ok, resultOrError = pcall(
+						invokeCompiledRemote,
+						methodEvent,
+						serviceName,
+						methodName,
+						metadata,
+						activeSerializer,
+						args
+					)
+
+					if finished then
+						return
+					end
+					finished = true
+					pcall(task.cancel, timeoutThread)
+					STREAM_PROGRESS_OBSERVERS[requestId] = nil
+					if detachedCancelListener then
+						detachedCancelListener()
+					end
 
 					if not ok then
 						reject(resultOrError)
 						return
 					end
 
-					if resultOrError.n == 1 and FrameworkError.isError(resultOrError[1]) then
+					local resN = resultOrError.n
+					if resN == 1 and FrameworkError.isError(resultOrError[1]) then
 						reject(resultOrError[1])
 						return
 					end
-					if resultOrError.n >= 2 and resultOrError[1] == nil and FrameworkError.isError(resultOrError[2]) then
+					if resN >= 2 and resultOrError[1] == nil and FrameworkError.isError(resultOrError[2]) then
 						reject(resultOrError[2])
 						return
 					end
 
-					if resultOrError.n == 1 and isBufferReturnPacket(resultOrError[1]) then
-						local schemas = resolvedMethodReturnSchemas[methodName]
-						if schemas == nil then
+					if resN == 1 and isBufferReturnPacket(resultOrError[1]) then
+						local deserializer = compiledDeserializers[methodName]
+						if deserializer == nil then
 							local typeDefs = rawMethodReturnSchemas[methodName]
 							if typeDefs then
 								local hydrated = hydrateSchemas(typeDefs)
-								schemas = hydrated or false
-								resolvedMethodReturnSchemas[methodName] = schemas
+								deserializer = if hydrated then BufferCodec.compileDeserializer(hydrated) else false
+							else
+								deserializer = false
 							end
+							compiledDeserializers[methodName] = deserializer
 						end
 
-						if schemas and schemas ~= false then
+						if deserializer and deserializer ~= false then
 							local packet = resultOrError[1]
-							local ok, decoded = pcall(BufferCodec.deserialize, schemas, packet.buf, packet.inst)
-							if ok then
+							local decOk, decoded = pcall(deserializer, packet.buf, packet.inst)
+							if decOk then
 								resultOrError = decoded
+								resN = decoded.n
 							else
 								reject(FrameworkError.new(
 									FrameworkError.Codes.ValidationError,
@@ -386,17 +389,11 @@ function ServiceProxy.new(
 						return
 					end
 
-					resolve(table.unpack(resultOrError, 1, resultOrError.n))
-				end):timeout(DEFAULT_REQUEST_TIMEOUT_SECONDS):finally(function()
-					STREAM_PROGRESS_OBSERVERS[requestId] = nil
-					if detachedCancelListener then
-						detachedCancelListener()
-					end
+					resolve(table.unpack(resultOrError, 1, resN))
 				end)
 
-				return withProgress(promiseObj, function(callback)
-					table.insert(progressObservers, callback)
-				end)
+				PROMISE_REQ_ID[promiseObj] = requestId
+				return promiseObj
 			end
 
 			rawset(proxy, methodName, wrapped)
@@ -404,12 +401,12 @@ function ServiceProxy.new(
 		end,
 	})
 
---[=[
-	Requests initial replicated state values for this service proxy.
-]=]
+	--[=[
+		Requests initial replicated state values for this service proxy.
+	]=]
 	function proxy:_requestInitialValues()
-		for _, fieldName in fieldsToRequest do
-			stateEvent:FireServer(serviceName, fieldName)
+		for i = 1, #fieldsToRequest do
+			stateEvent:FireServer(serviceName, fieldsToRequest[i])
 		end
 		table.clear(fieldsToRequest)
 	end

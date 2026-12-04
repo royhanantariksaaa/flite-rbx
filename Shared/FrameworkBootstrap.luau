@@ -101,7 +101,7 @@ function FrameworkBootstrap.attachClientListeners(services: any, frameworkComm: 
 	local function routeClientSignal(serviceName, signalName, ...)
 		if serviceName == "__FrameworkStream" and signalName == "Progress" then
 			local requestId, payload = ...
-			if type(requestId) == "string" then
+			if type(requestId) == "number" or type(requestId) == "string" then
 				ServiceProxy.dispatchStreamProgress(requestId, payload)
 			end
 			return
