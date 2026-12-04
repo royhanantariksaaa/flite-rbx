@@ -664,7 +664,7 @@ export type ClientBase = {
 	--[=[
 		Observe a Weave/Flite reactive state and run a callback when it changes.
 	]=]
-	Observe: (self: any, state: any, callback: (newValue: any, oldValue: any?) -> ()) -> () -> (),
+	Observe: <T>(self: any, state: { Get: (self: any) -> T }, callback: (newValue: T, oldValue: T?) -> ()) -> () -> (),
 	--[=[
 		Register an init callback. Runs once when the controller is initialized.
 	]=]
