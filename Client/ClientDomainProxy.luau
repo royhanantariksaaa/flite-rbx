@@ -259,21 +259,8 @@ function ClientDomainProxy.new(
 			end
 
 			local requestId = ClientRpcCore.nextRequestId()
-			local metadata = {
-				__frameworkMeta = true,
-				requestId = requestId,
-				timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
-				cancelTokenId = if cancelToken then cancelToken.id else nil,
-			}
-
-			local detachedCancelListener: (() -> ())? = nil
-			if cancelToken then
-				detachedCancelListener = cancelToken:onCancel(function()
-					if signalEvent then
-						signalEvent:FireServer(CONTROL_SERVICE, CONTROL_CANCEL_SIGNAL, cancelToken.id)
-					end
-				end)
-			end
+			local metadata = ClientRpcCore.createMetadata(requestId, cancelToken)
+			local detachedCancelListener = ClientRpcCore.attachCancelListener(signalEvent, cancelToken)
 
 			local promiseObj = Promise.new(function(resolve, reject, onCancel)
 				local reqState: { any } = { 0, requestId, reject, detachedCancelListener, rollbacksBox[1], setRollingBack }
@@ -291,16 +278,17 @@ function ClientDomainProxy.new(
 					end
 				end)
 
-				local ok, resultOrError
-				if argCount == 0 then
-					ok, resultOrError = pcall(ClientRpcCore.invoke0, methodEvent, remoteTarget, methodName, metadata, argSerializer)
-				elseif argCount == 1 then
-					ok, resultOrError = pcall(ClientRpcCore.invoke1, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1)
-				elseif argCount == 2 then
-					ok, resultOrError = pcall(ClientRpcCore.invoke2, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1, a2)
-				else
-					ok, resultOrError = pcall(ClientRpcCore.invokeN, methodEvent, remoteTarget, methodName, metadata, argSerializer, packedArgs)
-				end
+				local ok, resultOrError = ClientRpcCore.invokeByArity(
+					methodEvent,
+					remoteTarget,
+					methodName,
+					metadata,
+					argSerializer,
+					argCount,
+					a1,
+					a2,
+					packedArgs
+				)
 
 				if reqState[1] ~= 0 then
 					return

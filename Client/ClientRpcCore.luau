@@ -121,6 +121,47 @@ function ClientRpcCore.decodeResult(
 	return true, resultOrError, resN
 end
 
+function ClientRpcCore.createMetadata(requestId: number, cancelToken: any?): { [string]: any }
+	return {
+		__frameworkMeta = true,
+		requestId = requestId,
+		timeoutMs = ClientRpcCore.DEFAULT_REQUEST_TIMEOUT_MS,
+		cancelTokenId = if cancelToken then cancelToken.id else nil,
+	}
+end
+
+function ClientRpcCore.attachCancelListener(signalEvent: RemoteEvent?, cancelToken: any?): (() -> ())?
+	if cancelToken == nil then
+		return nil
+	end
+	return cancelToken:onCancel(function()
+		if signalEvent then
+			signalEvent:FireServer(ClientRpcCore.CONTROL_SERVICE, ClientRpcCore.CONTROL_CANCEL_SIGNAL, cancelToken.id)
+		end
+	end)
+end
+
+function ClientRpcCore.invokeByArity(
+	methodEvent: RemoteFunction,
+	target: string,
+	methodName: string,
+	metadata: any,
+	serializer: any,
+	argCount: number,
+	a1: any,
+	a2: any,
+	packedArgs: any
+): (boolean, any)
+	if argCount == 0 then
+		return pcall(ClientRpcCore.invoke0, methodEvent, target, methodName, metadata, serializer)
+	elseif argCount == 1 then
+		return pcall(ClientRpcCore.invoke1, methodEvent, target, methodName, metadata, serializer, a1)
+	elseif argCount == 2 then
+		return pcall(ClientRpcCore.invoke2, methodEvent, target, methodName, metadata, serializer, a1, a2)
+	end
+	return pcall(ClientRpcCore.invokeN, methodEvent, target, methodName, metadata, serializer, packedArgs)
+end
+
 ClientRpcCore.isPureSchema = BufferCodec.isPureSchema
 
 return ClientRpcCore

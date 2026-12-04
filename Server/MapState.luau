@@ -21,7 +21,9 @@
 	  Seamlessly promotes to dense Luau array if a non-number or `nil` is written.
 ]=]
 
-local Players = game:GetService("Players")
+local Players = nil -- managed by PlayerSlotRegistry
+local _ = Players
+local PlayerSlotRegistry = require(script.Parent.PlayerSlotRegistry)
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
 
 local NONE = newproxy(false)
@@ -39,14 +41,11 @@ local F_DISPATCHER = 4
 local F_CUSTOM = 5
 local F_ACTIVE_IDX = 6
 
--- === GLOBAL SHARED PLAYER SLOT REGISTRY (0-based idx0 for zero subtraction) ===
-local PLAYER_SLOTS: { [Player]: number } = {} -- Player -> idx0 (0, 1, 2, ...)
-local SLOT_PLAYERS: { Player } = table.create(INITIAL_BUF_CAP) -- 1-based: [idx0 + 1] -> Player
-local playerCount = 0
+local PLAYER_SLOTS = PlayerSlotRegistry.slots
+local SLOT_PLAYERS = PlayerSlotRegistry.players
 
 local ACTIVE_STATES: { any } = {}
 local activeStateCount = 0
-local registryInitialized = false
 
 -- Header layout helper: bitset bytes rounded to 8-byte alignment so f64 values stay 8-byte aligned!
 local function bitsetBytesForCap(cap: number): number
@@ -77,8 +76,9 @@ local function promoteToTable(state: any)
 	local cap = bit32.rshift(state[F_HEADER], CAP_SHIFT)
 	local bitBytes = bitsetBytesForCap(cap)
 	local buf: buffer = state[F_STORAGE]
-	local values = table.create(math.max(playerCount, 16))
-	for idx0 = 0, playerCount - 1 do
+	local count = PlayerSlotRegistry.count()
+	local values = table.create(math.max(count, 16))
+	for idx0 = 0, count - 1 do
 		local word = buffer.readu32(buf, bit32.rshift(idx0, 5) * 4)
 		if bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
 			values[idx0 + 1] = buffer.readf64(buf, bitBytes + idx0 * 8)
@@ -88,39 +88,17 @@ local function promoteToTable(state: any)
 	state[F_STORAGE] = values
 end
 
-local function registerGlobalPlayer(player: Player): number
-	local existing = PLAYER_SLOTS[player]
-	if existing ~= nil then
-		return existing
-	end
-	local idx0 = playerCount
-	playerCount = idx0 + 1
-	PLAYER_SLOTS[player] = idx0
-	SLOT_PLAYERS[playerCount] = player
-
-	for i = 1, activeStateCount do
-		local st = ACTIVE_STATES[i]
-		local h = st[F_HEADER]
-		if bit32.btest(h, FLAG_NUMERIC) and playerCount > bit32.rshift(h, CAP_SHIFT) then
-			growUnifiedBuffer(st, playerCount)
+PlayerSlotRegistry.onLifecycle(
+	function(newCount: number)
+		for i = 1, activeStateCount do
+			local st = ACTIVE_STATES[i]
+			local h = st[F_HEADER]
+			if bit32.btest(h, FLAG_NUMERIC) and newCount > bit32.rshift(h, CAP_SHIFT) then
+				growUnifiedBuffer(st, newCount)
+			end
 		end
-	end
-	return idx0
-end
-
-local function unregisterGlobalPlayer(player: Player)
-	local idx0 = PLAYER_SLOTS[player]
-	if idx0 == nil then
-		return
-	end
-	PLAYER_SLOTS[player] = nil
-	local lastIdx0 = playerCount - 1
-
-	if idx0 ~= lastIdx0 then
-		local lastPlayer = SLOT_PLAYERS[playerCount]
-		PLAYER_SLOTS[lastPlayer] = idx0
-		SLOT_PLAYERS[idx0 + 1] = lastPlayer
-
+	end,
+	function(idx0: number, lastIdx0: number)
 		local dstWordOff = bit32.rshift(idx0, 5) * 4
 		local dstMask = bit32.lshift(1, bit32.band(idx0, 31))
 		local srcWordOff = bit32.rshift(lastIdx0, 5) * 4
@@ -150,7 +128,8 @@ local function unregisterGlobalPlayer(player: Player)
 				pv[lastIdx0 + 1] = nil
 			end
 		end
-	else
+	end,
+	function(lastIdx0: number)
 		local wordOff = bit32.rshift(lastIdx0, 5) * 4
 		local mask = bit32.lshift(1, bit32.band(lastIdx0, 31))
 		for i = 1, activeStateCount do
@@ -167,22 +146,7 @@ local function unregisterGlobalPlayer(player: Player)
 			end
 		end
 	end
-
-	SLOT_PLAYERS[playerCount] = nil
-	playerCount = lastIdx0
-end
-
-local function ensureRegistry()
-	if registryInitialized then
-		return
-	end
-	registryInitialized = true
-	for _, player in Players:GetPlayers() do
-		registerGlobalPlayer(player)
-	end
-	Players.PlayerAdded:Connect(registerGlobalPlayer)
-	Players.PlayerRemoving:Connect(unregisterGlobalPlayer)
-end
+)
 
 local MapState = {}
 MapState.__index = MapState
@@ -203,7 +167,7 @@ end
 	@param default Default/initial value for all players
 ]=]
 function MapState.new(globalEvent: RemoteEvent, serviceName: string, fieldName: string, default: any)
-	ensureRegistry()
+	PlayerSlotRegistry.ensureInitialized()
 
 	local dispatcher = FrameworkSignal.new(globalEvent, serviceName, fieldName)
 	local self: any = table.create(6)
@@ -211,8 +175,9 @@ function MapState.new(globalEvent: RemoteEvent, serviceName: string, fieldName: 
 	self[F_DISPATCHER] = dispatcher
 
 	if type(default) == "number" then
+		local count = PlayerSlotRegistry.count()
 		local cap = INITIAL_BUF_CAP
-		while cap < playerCount do
+		while cap < count do
 			cap *= 2
 		end
 		local bitBytes = bitsetBytesForCap(cap)
@@ -242,9 +207,10 @@ function MapState:setDefault(value: any)
 	local dispatcher = self[F_DISPATCHER]
 	local h = self[F_HEADER]
 
+	local count = PlayerSlotRegistry.count()
 	if bit32.btest(h, FLAG_NUMERIC) then
 		local buf: buffer = self[F_STORAGE]
-		for idx0 = 0, playerCount - 1 do
+		for idx0 = 0, count - 1 do
 			local word = buffer.readu32(buf, bit32.rshift(idx0, 5) * 4)
 			if not bit32.btest(word, bit32.lshift(1, bit32.band(idx0, 31))) then
 				dispatcher:fireClient(SLOT_PLAYERS[idx0 + 1], value)
@@ -252,7 +218,7 @@ function MapState:setDefault(value: any)
 		end
 	else
 		local pv = self[F_STORAGE]
-		for slot = 1, playerCount do
+		for slot = 1, count do
 			if pv[slot] == nil then
 				dispatcher:fireClient(SLOT_PLAYERS[slot], value)
 			end
@@ -268,7 +234,7 @@ end
 function MapState:set(key: any, value: any)
 	local idx0 = PLAYER_SLOTS[key]
 	if idx0 == nil and isPlayer(key) then
-		idx0 = registerGlobalPlayer(key)
+		idx0 = PlayerSlotRegistry.register(key)
 	end
 
 	local dispatcher = self[F_DISPATCHER]
@@ -415,7 +381,7 @@ end
 --[=[ Clear ALL keys. Everything reverts to the fallback default. ]=]
 function MapState:clearAll()
 	local customKeys = self[F_CUSTOM]
-	local hadKeys = playerCount > 0 or (customKeys ~= nil and next(customKeys) ~= nil)
+	local hadKeys = PlayerSlotRegistry.count() > 0 or (customKeys ~= nil and next(customKeys) ~= nil)
 	local h = self[F_HEADER]
 	if bit32.btest(h, FLAG_NUMERIC) then
 		local bitBytes = bitsetBytesForCap(bit32.rshift(h, CAP_SHIFT))
@@ -482,7 +448,7 @@ end
 --[=[ Returns an iterator over all keys with explicit overrides and their values. ]=]
 function MapState:getEach()
 	local idx0 = -1
-	local count = playerCount
+	local count = PlayerSlotRegistry.count()
 	local h = self[F_HEADER]
 	local isNum = bit32.btest(h, FLAG_NUMERIC)
 	local storage = self[F_STORAGE]
