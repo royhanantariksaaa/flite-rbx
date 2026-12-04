@@ -62,12 +62,14 @@ function MetadataPublisher.publish(serviceFolder: Folder, states: any, signals: 
 	local unreliableSignals = {}
 	for signalName, signal in signals do
 		table.insert(signalNames, signalName)
-		if signal._globalEvent and typeof(signal._globalEvent) == "Instance" and signal._globalEvent:IsA("UnreliableRemoteEvent") then
+		local ev = signal[1] or signal._globalEvent
+		if ev and typeof(ev) == "Instance" and ev:IsA("UnreliableRemoteEvent") then
 			table.insert(unreliableSignals, signalName)
 		end
-		if signal._schema then
+		local sigSchema = signal[5] or signal._schema
+		if sigSchema then
 			local schemasFound = {}
-			for i, schema in ipairs(signal._schema) do
+			for i, schema in ipairs(sigSchema) do
 				local def = t.dump(schema)
 				schemasFound[i] = def or "UnknownSchema"
 			end

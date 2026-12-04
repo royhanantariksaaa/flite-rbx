@@ -20,7 +20,7 @@ local ServiceBuilder = {}
 
 local function hasNetworkSignals(signals: { [string]: any }): boolean
 	for _, signal in signals do
-		if type(signal) == "table" and typeof(signal._globalEvent) == "Instance" then
+		if type(signal) == "table" and (typeof(signal[1]) == "Instance" or typeof(signal._globalEvent) == "Instance") then
 			return true
 		end
 	end

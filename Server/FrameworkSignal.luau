@@ -4,36 +4,35 @@
 	@module FrameworkSignal
 	@within Flite
 
-	FrameworkSignal
-	Unified signal for both serverâ†”client (network) and serverâ†”server (local) events.
-	This is the base class that PlayerState inherits from.
-
-	Architecture:
-		All FrameworkSignal instances share a single global RemoteEvent (SignalEvent).
-		Each fire includes (serviceName, signalName) as routing identifiers.
-		A local Signal handles server-to-server pub/sub without touching the network.
-
-	Server API:
-		signal:fire(...)                 -- Fire to local server listeners only
-		signal:fireClient(player, ...)   -- Fire to one client
-		signal:fireAllClients(...)       -- Broadcast to all clients
-		signal:fireClientAndLocal(player, ...) -- Fire to one client + local listeners
-		signal:fireAll(...)              -- Broadcast to all clients + local listeners
-		signal:connect(fn)              -- Subscribe (server-side)
-		signal:once(fn)                 -- Subscribe once, then auto-disconnect
-		signal:wait()                   -- Yield until next fire
-		signal:destroy()                -- Cleanup
-
-	Client API (handled by ClientSignalProxy):
-		signal:connect(fn)              -- Subscribe to server-fired events
-		signal:once(fn)                 -- Subscribe once
-		signal:fireServer(...)          -- Fire to the server
+	Array-only, lazy-Echo FrameworkSignal:
+	- 4-slot array table (`table.create(4)`, 0 hash nodes on the hot instance):
+	    self[1] : globalEvent (RemoteEvent | UnreliableRemoteEvent)
+	    self[2] : serviceName
+	    self[3] : signalName
+	    self[4] : localSignal (lazy `Echo.new()`, nil until first :connect/:once/:wait)
+	- Optional self[5] (_schema) stored only when schemas are attached.
+	- `:fire(...)` with 0 server subscribers is a single nil-branch check (0 calls to Echo).
 ]=]
 
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
 
+local F_EVENT = 1
+local F_SERVICE = 2
+local F_SIGNAL = 3
+local F_LOCAL = 4
+local F_SCHEMA = 5
+
 local FrameworkSignal = {}
 FrameworkSignal.__index = FrameworkSignal
+
+local function ensureLocalSignal(self: any)
+	local ls = self[F_LOCAL]
+	if ls == nil then
+		ls = Signal.new()
+		self[F_LOCAL] = ls
+	end
+	return ls
+end
 
 --[=[
 	Constructs a new FrameworkSignal.
@@ -42,75 +41,79 @@ FrameworkSignal.__index = FrameworkSignal
 	@param signalName    Name of this signal (routing key)
 ]=]
 function FrameworkSignal.new(globalEvent: RemoteEvent | UnreliableRemoteEvent, serviceName: string, signalName: string)
-	local self = setmetatable({}, FrameworkSignal)
-
-	self._globalEvent = globalEvent   -- Shared RemoteEvent/UnreliableRemoteEvent (injected, not created)
-	self._serviceName = serviceName   -- e.g. "CombatService"
-	self._signalName = signalName     -- e.g. "playerDied"
-
-	-- Local signal for server-to-server listeners
-	self._localSignal = Signal.new()
-
-	return self
+	local self: any = table.create(4)
+	self[F_EVENT] = globalEvent
+	self[F_SERVICE] = serviceName
+	self[F_SIGNAL] = signalName
+	return setmetatable(self, FrameworkSignal)
 end
 
 -- Firing
 --[=[ Fire to local server listeners only. Does NOT cross the network. ]=]
 function FrameworkSignal:fire(...)
-	self._localSignal:fire(...)
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		ls:fire(...)
+	end
 end
 
---[=[ Fire to a specific client via the global RemoteEvent.
-     Does NOT fire local server listeners. ]=]
---[=[
-	Fires the signal for one client.
-	@param player Player affected by this API.
-]=]
+--[=[ Fires the signal for one client. Does NOT fire local server listeners. ]=]
 function FrameworkSignal:fireClient(player: Player, ...)
-	self._globalEvent:FireClient(player, self._serviceName, self._signalName, ...)
+	self[F_EVENT]:FireClient(player, self[F_SERVICE], self[F_SIGNAL], ...)
 end
 
---[=[ Broadcast to ALL connected clients via the global RemoteEvent.
-     Does NOT fire local server listeners. ]=]
---[=[
-	Fires the signal for all clients.
-]=]
+--[=[ Fires the signal for all clients. Does NOT fire local server listeners. ]=]
 function FrameworkSignal:fireAllClients(...)
-	self._globalEvent:FireAllClients(self._serviceName, self._signalName, ...)
+	self[F_EVENT]:FireAllClients(self[F_SERVICE], self[F_SIGNAL], ...)
 end
 
 --[=[ Fire to one client AND local server listeners. ]=]
 function FrameworkSignal:fireClientAndLocal(player: Player, ...)
-	self._globalEvent:FireClient(player, self._serviceName, self._signalName, ...)
-	self._localSignal:fire(...)
+	self[F_EVENT]:FireClient(player, self[F_SERVICE], self[F_SIGNAL], ...)
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		ls:fire(...)
+	end
 end
 
 --[=[ Broadcast to ALL clients AND local server listeners. ]=]
 function FrameworkSignal:fireAll(...)
-	self._globalEvent:FireAllClients(self._serviceName, self._signalName, ...)
-	self._localSignal:fire(...)
+	self[F_EVENT]:FireAllClients(self[F_SERVICE], self[F_SIGNAL], ...)
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		ls:fire(...)
+	end
 end
 
 -- Subscribing
---[=[ Subscribe to this signal (server-side). Returns an RBXScriptConnection. ]=]
+--[=[ Subscribe to this signal (server-side). Returns a connection. ]=]
 function FrameworkSignal:connect(callback: (...any) -> ())
-	return self._localSignal:connect(callback)
+	return ensureLocalSignal(self):connect(callback)
 end
 
 --[=[ Subscribe once. Auto-disconnects after the first fire. ]=]
 function FrameworkSignal:once(callback: (...any) -> ())
-	return self._localSignal:once(callback)
+	return ensureLocalSignal(self):once(callback)
 end
 
 --[=[ Yield the calling thread until this signal fires. Returns the fired args. ]=]
 function FrameworkSignal:wait()
-	return self._localSignal:wait()
+	return ensureLocalSignal(self):wait()
+end
+
+-- Schema accessor (kept in array slot 5 so signal stays hash-free)
+function FrameworkSignal:setSchema(schemas: { any }?)
+	self[F_SCHEMA] = schemas
 end
 
 -- Cleanup
 --[=[ Destroy the signal and disconnect all listeners. ]=]
 function FrameworkSignal:destroy()
-	self._localSignal:destroy()
+	local ls = self[F_LOCAL]
+	if ls ~= nil then
+		self[F_LOCAL] = nil
+		ls:destroy()
+	end
 end
 
 return FrameworkSignal

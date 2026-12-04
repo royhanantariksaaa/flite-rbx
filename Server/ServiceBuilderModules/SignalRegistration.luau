@@ -24,7 +24,7 @@ function SignalRegistration.bind(context: any, config: any)
 			for _, signalName in nameOrTable do
 				config.validateFieldName(signalName)
 				local sig = FrameworkSignal.new(eventRef, config.serviceName, signalName)
-				sig._schema = schemas
+				sig[5] = schemas
 				selfRef._signals[signalName] = sig
 				selfRef[signalName] = sig
 				result[signalName] = sig
@@ -35,7 +35,7 @@ function SignalRegistration.bind(context: any, config: any)
 		local signalName = nameOrTable :: string
 		config.validateFieldName(signalName)
 		local sig = FrameworkSignal.new(eventRef, config.serviceName, signalName)
-		sig._schema = schemas
+		sig[5] = schemas
 		selfRef._signals[signalName] = sig
 		selfRef[signalName] = sig
 		return sig

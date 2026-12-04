@@ -55,15 +55,21 @@ function PermissionPolicy.evaluate(policy: any, context: any): (boolean, string?
 	return evaluatePolicy(policy, context)
 end
 
+local ALLOW_ALL_POLICY = {
+	__frameworkPermissionPolicy = true,
+	__alwaysAllow = true,
+	evaluate = function()
+		return true, nil
+	end,
+}
+
 --[=[
 	Create a policy that always allows.
 
 	@return any -- permission policy
 ]=]
 function PermissionPolicy.allowAll()
-	return wrapEvaluator(function()
-		return true, nil
-	end)
+	return ALLOW_ALL_POLICY
 end
 
 --[=[
@@ -73,9 +79,15 @@ end
 	@return any -- permission policy
 ]=]
 function PermissionPolicy.deny(reason: string?)
-	return wrapEvaluator(function()
-		return false, reason or "denied by policy"
-	end)
+	local msg = reason or "denied by policy"
+	return {
+		__frameworkPermissionPolicy = true,
+		__alwaysDeny = true,
+		__denyReason = msg,
+		evaluate = function()
+			return false, msg
+		end,
+	}
 end
 
 --[=[
