@@ -5,7 +5,10 @@
     "ReplicatedStorage": {
       "Libraries": {
         "Flite": {
-          "$path": "."
+          "$path": "init.luau",
+          "Client": { "$path": "Client" },
+          "Server": { "$path": "Server" },
+          "Shared": { "$path": "Shared" }
         }
       }
     }
