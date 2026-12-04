@@ -91,19 +91,6 @@ function RequestContext:pushProgress(progressPayload: any)
 	(_signalEvent :: RemoteEvent):FireClient(self.player, STREAM_SERVICE, STREAM_PROGRESS_SIGNAL, reqId, progressPayload)
 end
 
-local function isPureSchema(argsFormat: any): boolean
-	if type(argsFormat) ~= "table" or #argsFormat == 0 then
-		return false
-	end
-	for i = 1, #argsFormat do
-		local v = argsFormat[i]
-		if type(v) ~= "table" or type(v.validate) ~= "function" or not v.unpack or not v.pack or not v.getSize then
-			return false
-		end
-	end
-	return true
-end
-
 local function getDispatchMeta(config: any)
 	local key = if type(config) == "table" then config else EMPTY_CONFIG
 	local meta = DISPATCH_META_CACHE[key]
@@ -121,12 +108,12 @@ local function getDispatchMeta(config: any)
 	end
 
 	local argsDeserializer: any = false
-	if isPureSchema(argsSchema) then
+	if BufferCodec.isPureSchema(argsSchema) then
 		argsDeserializer = BufferCodec.compileDeserializer(argsSchema)
 	end
 
 	local returnSerializer: any = false
-	if isPureSchema(returnSchemas) then
+	if BufferCodec.isPureSchema(returnSchemas) then
 		returnSerializer = BufferCodec.compileSerializer(returnSchemas)
 	end
 

@@ -4,62 +4,22 @@
 	@module ClientDomainProxy
 	@within Flite
 
-	Native-C-style client wrapper for shared Domain methods with optimistic local prediction:
-	- Monotonic negative integer requestId (0 HttpService:GenerateGUID calls).
-	- Compiled BufferCodec serializers/deserializers cached once per method.
-	- Single Promise per RPC (replaces Promise.try + timeout + finally + andThen + catch).
-	- Zero hash-part mutation on Promise nodes (shares ServiceProxy's Promise.onProgress).
-	- Zero-pack 0/1/2-arg dispatch + module-level timeout handler.
+	Native-C-style client wrapper for shared Domain methods with optimistic local prediction.
+	Delegates shared RPC invocation, schema hydration, and result decoding to ClientRpcCore.
 ]=]
 
 local Players = game:GetService("Players")
 local Promise = require(game:GetService("ReplicatedStorage").Libraries.Promise)
 local BufferCodec = require(script.Parent.Parent.Shared.BufferCodec)
-local FrameworkError = require(script.Parent.Parent.Shared.FrameworkError)
-local t = require(script.Parent.Parent.Shared.t)
 local ServiceProxy = require(script.Parent.ServiceProxy)
+local ClientRpcCore = require(script.Parent.ClientRpcCore)
 local DomainBus = require(script.Parent.Parent.Shared.DomainBus)
 
 local ClientDomainProxy = {}
-local CONTROL_SERVICE = "__FrameworkControl"
-local CONTROL_CANCEL_SIGNAL = "CancelRequest"
-local DEFAULT_REQUEST_TIMEOUT_SECONDS = 15
-local DEFAULT_REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_SECONDS * 1000
-local BUFFER_RETURN_TAG = "__frameworkBufferReturn"
-
-local nextDomainRequestId = 0
-
-local function isBufferReturnPacket(value: any): boolean
-	return type(value) == "table"
-		and value[BUFFER_RETURN_TAG] == true
-		and type(value.buf) == "buffer"
-		and type(value.inst) == "table"
-end
-
-local function isPureSchema(argsFormat: any): boolean
-	if type(argsFormat) ~= "table" or #argsFormat == 0 then
-		return false
-	end
-	for i = 1, #argsFormat do
-		local v = argsFormat[i]
-		if type(v) ~= "table" or type(v.validate) ~= "function" or not v.unpack or not v.pack or not v.getSize then
-			return false
-		end
-	end
-	return true
-end
-
-local function hydrateSchemas(typeDefs: { any }): { any }?
-	local reconstructed = table.create(#typeDefs)
-	for i, def in ipairs(typeDefs) do
-		local schema = t.load(def)
-		if not schema then
-			return nil
-		end
-		reconstructed[i] = schema
-	end
-	return reconstructed
-end
+local CONTROL_SERVICE = ClientRpcCore.CONTROL_SERVICE
+local CONTROL_CANCEL_SIGNAL = ClientRpcCore.CONTROL_CANCEL_SIGNAL
+local DEFAULT_REQUEST_TIMEOUT_SECONDS = ClientRpcCore.DEFAULT_REQUEST_TIMEOUT_SECONDS
+local DEFAULT_REQUEST_TIMEOUT_MS = ClientRpcCore.DEFAULT_REQUEST_TIMEOUT_MS
 
 local function readStateValue(value: any)
 	if type(value) ~= "table" then
@@ -95,45 +55,6 @@ local function writeStateValue(value: any)
 	return nil
 end
 
-local function isCancelToken(value: any): boolean
-	return type(value) == "table"
-		and type(value.id) == "string"
-		and type(value.cancel) == "function"
-		and type(value.isCancelled) == "function"
-end
-
-local function invokeDomainRemote0(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any)
-	if serializer then
-		local buf, instArray = serializer()
-		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
-	end
-	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata))
-end
-
-local function invokeDomainRemote1(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, a1: any)
-	if serializer then
-		local buf, instArray = serializer(a1)
-		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
-	end
-	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, a1))
-end
-
-local function invokeDomainRemote2(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, a1: any, a2: any)
-	if serializer then
-		local buf, instArray = serializer(a1, a2)
-		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
-	end
-	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, a1, a2))
-end
-
-local function invokeDomainRemoteN(methodEvent: RemoteFunction, remoteTarget: string, methodName: string, metadata: any, serializer: any, args: any)
-	if serializer then
-		local buf, instArray = serializer(table.unpack(args, 1, args.n))
-		return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, buf, instArray))
-	end
-	return table.pack(methodEvent:InvokeServer(remoteTarget, methodName, metadata, table.unpack(args, 1, args.n)))
-end
-
 local function rollbackSnapshots(rollbacks: { any }?, setRollingBack: (boolean) -> ())
 	if rollbacks == nil or #rollbacks == 0 then
 		return
@@ -165,10 +86,6 @@ local function onDomainTimeout(state: { any })
 	end
 end
 
---[=[
-	Creates a client domain proxy that can call server methods and run local
-	prediction against shared domain definitions.
-]=]
 function ClientDomainProxy.new(
 	domainName: string,
 	domainDef: any,
@@ -261,17 +178,18 @@ function ClientDomainProxy.new(
 	end
 
 	for methodName, data in domainDef._exposedMethods do
-		-- Compile arg serializer + return deserializer once per exposed method
 		local argSerializer: any = nil
 		local returnDeserializer: any = nil
 		local cfg = data.config
 		if type(cfg) == "table" then
-			if type(cfg.args) == "table" and isPureSchema(cfg.args) then
+			if type(cfg.args) == "table" and BufferCodec.isPureSchema(cfg.args) then
 				argSerializer = BufferCodec.compileSerializer(cfg.args)
 			end
 			if type(cfg.returns) == "table" then
-				local retSchemas = if isPureSchema(cfg.returns) then cfg.returns else hydrateSchemas(cfg.returns)
-				if retSchemas and isPureSchema(retSchemas) then
+				local retSchemas = if BufferCodec.isPureSchema(cfg.returns)
+					then cfg.returns
+					else ClientRpcCore.hydrateSchemas(cfg.returns)
+				if retSchemas and BufferCodec.isPureSchema(retSchemas) then
 					returnDeserializer = BufferCodec.compileDeserializer(retSchemas)
 				end
 			end
@@ -292,21 +210,21 @@ function ClientDomainProxy.new(
 				-- 0 args
 			elseif argCount == 1 then
 				a1 = ...
-				if isCancelToken(a1) then
+				if ClientRpcCore.isCancelToken(a1) then
 					cancelToken = a1
 					a1 = nil
 					argCount = 0
 				end
 			elseif argCount == 2 then
 				a1, a2 = ...
-				if isCancelToken(a2) then
+				if ClientRpcCore.isCancelToken(a2) then
 					cancelToken = a2
 					a2 = nil
 					argCount = 1
 				end
 			else
 				packedArgs = table.pack(...)
-				if isCancelToken(packedArgs[argCount]) then
+				if ClientRpcCore.isCancelToken(packedArgs[argCount]) then
 					cancelToken = packedArgs[argCount]
 					packedArgs[argCount] = nil
 					argCount -= 1
@@ -321,7 +239,6 @@ function ClientDomainProxy.new(
 			local localPlayer = Players.LocalPlayer
 			local rollbacksBox: { { any }? } = { nil }
 
-			-- Optimistic local prediction
 			local predictionSuccess, predictionResult
 			if argCount == 0 then
 				predictionSuccess, predictionResult = pcall(data.fn, makeMockSystem(rollbacksBox), localPlayer)
@@ -341,8 +258,7 @@ function ClientDomainProxy.new(
 				)
 			end
 
-			nextDomainRequestId -= 1
-			local requestId = nextDomainRequestId
+			local requestId = ClientRpcCore.nextRequestId()
 			local metadata = {
 				__frameworkMeta = true,
 				requestId = requestId,
@@ -377,13 +293,13 @@ function ClientDomainProxy.new(
 
 				local ok, resultOrError
 				if argCount == 0 then
-					ok, resultOrError = pcall(invokeDomainRemote0, methodEvent, remoteTarget, methodName, metadata, argSerializer)
+					ok, resultOrError = pcall(ClientRpcCore.invoke0, methodEvent, remoteTarget, methodName, metadata, argSerializer)
 				elseif argCount == 1 then
-					ok, resultOrError = pcall(invokeDomainRemote1, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1)
+					ok, resultOrError = pcall(ClientRpcCore.invoke1, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1)
 				elseif argCount == 2 then
-					ok, resultOrError = pcall(invokeDomainRemote2, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1, a2)
+					ok, resultOrError = pcall(ClientRpcCore.invoke2, methodEvent, remoteTarget, methodName, metadata, argSerializer, a1, a2)
 				else
-					ok, resultOrError = pcall(invokeDomainRemoteN, methodEvent, remoteTarget, methodName, metadata, argSerializer, packedArgs)
+					ok, resultOrError = pcall(ClientRpcCore.invokeN, methodEvent, remoteTarget, methodName, metadata, argSerializer, packedArgs)
 				end
 
 				if reqState[1] ~= 0 then
@@ -402,32 +318,11 @@ function ClientDomainProxy.new(
 					return
 				end
 
-				local resN = resultOrError.n
-				if resN == 1 and FrameworkError.isError(resultOrError[1]) then
+				local decOk, decoded, resN = ClientRpcCore.decodeResult(resultOrError, returnDeserializer, domainName, methodName)
+				if not decOk then
 					rollbackSnapshots(rollbacksBox[1], setRollingBack)
-					reject(resultOrError[1])
+					reject(decoded)
 					return
-				end
-				if resN >= 2 and resultOrError[1] == nil and FrameworkError.isError(resultOrError[2]) then
-					rollbackSnapshots(rollbacksBox[1], setRollingBack)
-					reject(resultOrError[2])
-					return
-				end
-
-				if resN == 1 and isBufferReturnPacket(resultOrError[1]) and returnDeserializer ~= nil then
-					local packet = resultOrError[1]
-					local decOk, decoded = pcall(returnDeserializer, packet.buf, packet.inst)
-					if decOk then
-						resultOrError = decoded
-						resN = decoded.n
-					else
-						rollbackSnapshots(rollbacksBox[1], setRollingBack)
-						reject(FrameworkError.new(
-							FrameworkError.Codes.ValidationError,
-							`failed to decode return payload for {domainName}.{methodName}`
-						))
-						return
-					end
 				end
 
 				if cancelToken and cancelToken:isCancelled() then
@@ -436,7 +331,7 @@ function ClientDomainProxy.new(
 					return
 				end
 
-				resolve(table.unpack(resultOrError, 1, resN))
+				resolve(table.unpack(decoded, 1, resN))
 			end)
 
 			ServiceProxy._bindPromiseRequestId(promiseObj, requestId)

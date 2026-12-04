@@ -20,6 +20,22 @@
 
 local BufferCodec = {}
 
+--[=[
+	Returns true if `argsFormat` is a non-empty array of valid `t` schema objects.
+]=]
+function BufferCodec.isPureSchema(argsFormat: any): boolean
+	if type(argsFormat) ~= "table" or #argsFormat == 0 then
+		return false
+	end
+	for i = 1, #argsFormat do
+		local v = argsFormat[i]
+		if type(v) ~= "table" or type(v.validate) ~= "function" or not v.unpack or not v.pack or not v.getSize then
+			return false
+		end
+	end
+	return true
+end
+
 local EMPTY_INST: { Instance } = table.freeze({}) :: any
 local EMPTY_RETURN = table.freeze({ n = 0 })
 
