@@ -5,51 +5,39 @@
 	@within Flite
 
 	Local event bus for shared domain events.
+	Uses a 2-level table `buses[domain][event]` (0 string concatenation) and
+	skips `Echo.new()` allocation on unsubscribed `emit()` calls.
 ]=]
 
 local Signal = require(game:GetService("ReplicatedStorage").Libraries.Echo)
 
 local DomainBus = {}
 
-local buses = {}
+local buses: { [string]: { [string]: any } } = {}
 
-local function getKey(domainName: string, eventName: string): string
-	return `{domainName}::{eventName}`
-end
-
-local function getSignal(domainName: string, eventName: string)
-	local key = getKey(domainName, eventName)
-	local existing = buses[key]
-	if existing then
-		return existing
-	end
-
-	local created = Signal.new()
-	buses[key] = created
-	return created
-end
-
---[=[
-	Emit a local event for a shared domain.
-
-	@param domainName string -- domain namespace
-	@param eventName string -- event name within the domain
-	@param payload any? -- optional event payload
-]=]
 function DomainBus.emit(domainName: string, eventName: string, payload: any?)
-	getSignal(domainName, eventName):fire(payload)
+	local domainBuses = buses[domainName]
+	if domainBuses == nil then
+		return
+	end
+	local sig = domainBuses[eventName]
+	if sig ~= nil then
+		sig:fire(payload)
+	end
 end
 
---[=[
-	Subscribe to a local event for a shared domain.
-
-	@param domainName string -- domain namespace
-	@param eventName string -- event name within the domain
-	@param callback (any?) -> () -- called with the emitted payload
-	@return RBXScriptConnection -- disconnect to unsubscribe
-]=]
 function DomainBus.on(domainName: string, eventName: string, callback: (any?) -> ())
-	return getSignal(domainName, eventName):connect(callback)
+	local domainBuses = buses[domainName]
+	if domainBuses == nil then
+		domainBuses = {}
+		buses[domainName] = domainBuses
+	end
+	local sig = domainBuses[eventName]
+	if sig == nil then
+		sig = Signal.new()
+		domainBuses[eventName] = sig
+	end
+	return sig:connect(callback)
 end
 
 return DomainBus

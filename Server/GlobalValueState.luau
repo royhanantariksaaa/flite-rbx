@@ -1,3 +1,4 @@
+--!native
 --!optimize 2
 --[=[
 	@module GlobalValueState
@@ -125,35 +126,27 @@ function GlobalValueState:set(newValue: any)
 end
 
 --[=[ Function mapping to MemoryStore UpdateAsync ]=]
-function GlobalValueState:update(transformFn: (any) -> any)
+function GlobalValueState.update(self: any, transformFn: (any) -> any)
 	return Promise.new(function(resolve, reject)
-		task.spawn(function()
-			local success, finalValue = pcall(function()
-				return self._map:UpdateAsync(self._name, function(backendValue)
-					-- If nil, use the default as the base
-					if backendValue == nil then
-						backendValue = self._default
-					end
-					
-					-- Run developer logic
-					return transformFn(backendValue)
-				end, 86400) -- 24 hours expire
-			end)
-			
-			if success then
-				-- Immediately update local cache to prevent stale reads before MessagingService echoes back
-				self:_applyValue(finalValue)
-
-				pcall(function()
-					MessagingService:PublishAsync(self._name, finalValue)
-				end)
-				
-				resolve(finalValue)
-			else
-				warn(`[Framework] Failed to update GlobalValue '{self._name}'`)
-				reject("Failed to update MemoryStore")
-			end
+		local success, finalValue = pcall(function()
+			return self._map:UpdateAsync(self._name, function(backendValue)
+				if backendValue == nil then
+					backendValue = self._default
+				end
+				return transformFn(backendValue)
+			end, 86400)
 		end)
+
+		if success then
+			self:_applyValue(finalValue)
+			pcall(function()
+				MessagingService:PublishAsync(self._name, finalValue)
+			end)
+			resolve(finalValue)
+		else
+			warn(`[Framework] Failed to update GlobalValue '{self._name}'`)
+			reject("Failed to update MemoryStore")
+		end
 	end)
 end
 

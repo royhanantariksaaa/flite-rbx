@@ -6,26 +6,19 @@
 
 	ChannelState
 	Targeted reactive state. Replicates a value only to specific subscribed players.
-
-	Server API:
-		state:subscribe(player)          -- Start replicating to this player
-		state:unsubscribe(player)        -- Stop replicating to this player
-		state:getSubscribers()           -- Get list of subscribed players
-		state:set(value)                 -- Set value and replicate ONLY to subscribers
-		state:get()                      -- Get current value on server
-		state:observe(fn)                -- Observe changes on server
-		state:destroy()                  -- Cleanup
+	Uses shared PlayerSlotRegistry (0 per-instance PlayerRemoving connections, 0 IsA calls).
 ]=]
 
 local FrameworkSignal = require(script.Parent.FrameworkSignal)
+local PlayerSlotRegistry = require(script.Parent.PlayerSlotRegistry)
+
+local PLAYER_SLOTS = PlayerSlotRegistry.slots
 
 local ChannelState = {}
 ChannelState.__index = ChannelState
 
---[=[
-	Constructs a new ChannelState.
-]=]
 function ChannelState.new(globalEvent: RemoteEvent, serviceName: string, fieldName: string, default: any)
+	PlayerSlotRegistry.ensureInitialized()
 	local self = setmetatable({}, ChannelState)
 
 	self.isState = true
@@ -36,14 +29,9 @@ function ChannelState.new(globalEvent: RemoteEvent, serviceName: string, fieldNa
 	self._value = default
 	self._subscribers = {} -- { [Player] = true }
 
-	self._playerRemoving = game:GetService("Players").PlayerRemoving:Connect(function(player)
-		self._subscribers[player] = nil
-	end)
-
 	return self
 end
 
---[=[ Subscribe a player to receive updates for this state. Also sends them the current value immediately. ]=]
 function ChannelState:subscribe(player: Player)
 	if not self._subscribers[player] then
 		self._subscribers[player] = true
@@ -51,47 +39,41 @@ function ChannelState:subscribe(player: Player)
 	end
 end
 
---[=[ Unsubscribe a player from receiving updates for this state. ]=]
 function ChannelState:unsubscribe(player: Player)
 	self._subscribers[player] = nil
 end
 
---[=[ Returns an array of currently subscribed players. ]=]
 function ChannelState:getSubscribers(): { Player }
 	local list = {}
-	for player, _ in pairs(self._subscribers) do
-		if player and player.Parent then
-			table.insert(list, player)
+	for player in self._subscribers do
+		if PLAYER_SLOTS[player] ~= nil or player.Parent ~= nil then
+			list[#list + 1] = player
 		else
-			self._subscribers[player] = nil -- Clean up dead references
+			self._subscribers[player] = nil
 		end
 	end
 	return list
 end
 
---[=[ Set the value. Replicates ONLY to subscribed clients. ]=]
 function ChannelState:set(value: any)
 	local oldValue = self._value
 	self._value = value
-	
-	-- Replicate ONLY to subscribers
-	for player, _ in pairs(self._subscribers) do
-		if player and player.Parent then
+
+	for player in self._subscribers do
+		if PLAYER_SLOTS[player] ~= nil or player.Parent ~= nil then
 			self._dispatcher:fireClient(player, value)
 		else
 			self._subscribers[player] = nil
 		end
 	end
-	
-	-- Notify server listeners
+
 	if oldValue ~= value then
 		self._dispatcher:fire(value, oldValue)
 	end
 end
 
---[=[ Get the current value. If requested by a client, verify subscription or return fallback. ]=]
 function ChannelState:get(player: Player?): any
-	if player and typeof(player) == "Instance" and player:IsA("Player") then
+	if player ~= nil and (PLAYER_SLOTS[player] ~= nil or (typeof(player) == "Instance" and player:IsA("Player"))) then
 		if not self._subscribers[player] then
 			return self._default
 		end
@@ -99,23 +81,15 @@ function ChannelState:get(player: Player?): any
 	return self._value
 end
 
---[=[ Like connect(), but fires immediately with the current value. ]=]
 function ChannelState:observe(callback: (any, any) -> ())
 	task.defer(callback, self._value, nil)
-	local connection = self._dispatcher:connect(function(value, oldValue)
-		callback(value, oldValue)
-	end)
+	local connection = self._dispatcher:connect(callback)
 	return function()
 		connection:disconnect()
 	end
 end
 
---[=[ Destroy the ChannelState. ]=]
 function ChannelState:destroy()
-	if self._playerRemoving then
-		self._playerRemoving:Disconnect()
-		self._playerRemoving = nil
-	end
 	table.clear(self._subscribers)
 	self._dispatcher:destroy()
 end

@@ -1,21 +1,201 @@
+--!native
 --!optimize 2
 --[=[
 	@module HookRegistration
 	@within Flite
 
 	HookRegistration
-
 	Shared universal hooks available on Controllers, Services, and Domains.
 	All hooks are implemented ONCE here and bound to all scopes automatically.
+
+	VM optimizations:
+	- Pooled runner coroutine (`spawnPooled`) for `observeTag` / `useTagged` / `useTouched`.
+	- Shared per-tag `CollectionService` hub (`TAG_HUBS[tag]`): 1 Added + 1 Removed
+	  connection per tag across the entire VM regardless of listener count, plus
+	  automatic per-instance cleanup-function return support in `useTagged`.
+	- Lazy `Heartbeat` + reused double-buffered hit sets in `useTouched`.
+	- Shared auto-sleeping `Heartbeat` pool in `useSpring` (0 Hz when idle).
+	- Fixed `useTween` (`Tween.to` / `.cancel`), `useShapecast` (3-arg Roblox API),
+	  `useCache` (type-safe keys + TTL eviction), and `useDebounce` (`1, args.n`).
 ]=]
 
 local HookRegistration = {}
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Tween = require(ReplicatedStorage.Libraries.Tween)
 
-local function trackCharacters(rp: any, players: {Player})
+-- === POOLED COROUTINE RUNNER (0 lua_State allocs for non-yielding tag/touch callbacks) ===
+local freeThread: thread? = nil
+
+local function callPooled(fn: (...any) -> (), ...: any)
+	local acquired = freeThread
+	freeThread = nil
+	fn(...)
+	freeThread = acquired
+end
+
+local function threadRunner()
+	while true do
+		callPooled(coroutine.yield())
+	end
+end
+
+local function spawnPooled(fn: (...any) -> (), ...: any)
+	if freeThread == nil then
+		freeThread = coroutine.create(threadRunner)
+		coroutine.resume(freeThread :: thread)
+	end
+	task.spawn(freeThread :: thread, fn, ...)
+end
+
+-- === SHARED PER-TAG COLLECTIONSERVICE HUB ===
+type TagHub = {
+	tag: string,
+	instances: { [Instance]: boolean },
+	listeners: { (Instance, boolean) -> () },
+	addedConn: RBXScriptConnection,
+	removedConn: RBXScriptConnection,
+}
+
+local TAG_HUBS: { [string]: TagHub } = {}
+
+local function getOrCreateTagHub(tag: string): TagHub
+	local existing = TAG_HUBS[tag]
+	if existing ~= nil then
+		return existing
+	end
+
+	local instances: { [Instance]: boolean } = {}
+	local listeners: { (Instance, boolean) -> () } = {}
+
+	local hub: TagHub = {
+		tag = tag,
+		instances = instances,
+		listeners = listeners,
+		addedConn = nil :: any,
+		removedConn = nil :: any,
+	}
+
+	for _, inst in CollectionService:GetTagged(tag) do
+		instances[inst] = true
+	end
+
+	hub.addedConn = CollectionService:GetInstanceAddedSignal(tag):Connect(function(inst: Instance)
+		if instances[inst] then
+			return
+		end
+		instances[inst] = true
+		for i = 1, #listeners do
+			spawnPooled(listeners[i], inst, true)
+		end
+	end)
+
+	hub.removedConn = CollectionService:GetInstanceRemovedSignal(tag):Connect(function(inst: Instance)
+		if not instances[inst] then
+			return
+		end
+		instances[inst] = nil
+		for i = 1, #listeners do
+			spawnPooled(listeners[i], inst, false)
+		end
+	end)
+
+	TAG_HUBS[tag] = hub
+	return hub
+end
+
+local function releaseTagListener(hub: TagHub, listener: (Instance, boolean) -> ())
+	local listeners = hub.listeners
+	local idx = table.find(listeners, listener)
+	if idx ~= nil then
+		local n = #listeners
+		if idx ~= n then
+			listeners[idx] = listeners[n]
+		end
+		listeners[n] = nil
+	end
+	if #listeners == 0 then
+		hub.addedConn:Disconnect()
+		hub.removedConn:Disconnect()
+		table.clear(hub.instances)
+		TAG_HUBS[hub.tag] = nil
+	end
+end
+
+-- === SHARED AUTO-SLEEPING SPRING POOL FOR useSpring ===
+local activeSprings: { any } = {}
+local activeSpringCount = 0
+local springHeartbeat: RBXScriptConnection? = nil
+
+local function stepSprings(dt: number)
+	local clampedDt = math.min(dt, 0.1)
+	for i = activeSpringCount, 1, -1 do
+		local s = activeSprings[i]
+		local goal = s[1]
+		local cur = s[2]
+		local vel = s[3]
+		local force = s[4] * (goal - cur)
+		vel = (vel + force * clampedDt) * math.clamp(1 - s[5] * clampedDt, 0, 1)
+		cur += vel * clampedDt
+
+		if math.abs(goal - cur) < 1e-4 and math.abs(vel) < 1e-4 then
+			s[2] = goal
+			s[3] = 0
+			s[6] = 0 -- sleep
+			local n = activeSpringCount
+			if i ~= n then
+				local moved = activeSprings[n]
+				activeSprings[i] = moved
+				moved[6] = i
+			end
+			activeSprings[n] = nil
+			activeSpringCount = n - 1
+		else
+			s[2] = cur
+			s[3] = vel
+		end
+	end
+
+	if activeSpringCount == 0 and springHeartbeat ~= nil then
+		springHeartbeat:Disconnect()
+		springHeartbeat = nil
+	end
+end
+
+local function wakeSpring(s: any)
+	if s[6] == 0 then
+		activeSpringCount += 1
+		s[6] = activeSpringCount
+		activeSprings[activeSpringCount] = s
+		if springHeartbeat == nil then
+			springHeartbeat = RunService.Heartbeat:Connect(stepSprings)
+		end
+	end
+end
+
+local function sleepSpring(s: any)
+	local idx = s[6]
+	if idx ~= 0 then
+		s[6] = 0
+		local n = activeSpringCount
+		if idx ~= n then
+			local moved = activeSprings[n]
+			activeSprings[idx] = moved
+			moved[6] = idx
+		end
+		activeSprings[n] = nil
+		activeSpringCount = n - 1
+		if activeSpringCount == 0 and springHeartbeat ~= nil then
+			springHeartbeat:Disconnect()
+			springHeartbeat = nil
+		end
+	end
+end
+
+-- === SHARED HELPERS ===
+local function trackCharacters(rp: any, players: { Player })
 	local tracked = {}
 	local connections = {}
 
@@ -33,13 +213,42 @@ local function trackCharacters(rp: any, players: {Player})
 		end))
 		table.insert(connections, player.CharacterRemoving:Connect(function(char)
 			local idx = table.find(tracked, char)
-			if idx then table.remove(tracked, idx) end
+			if idx then
+				table.remove(tracked, idx)
+			end
 			refreshFilter()
 		end))
 	end
 
 	refreshFilter()
 	return connections
+end
+
+local function depsEqual(a: { any }, b: { any }): boolean
+	if #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
+	return true
+end
+
+local function buildSafeCacheKey(n: number, ...: any): any
+	if n == 0 then
+		return "__ZERO_ARGS__"
+	elseif n == 1 then
+		local v = ...
+		return if v == nil then "__NIL_ARG__" else v
+	end
+	local parts = table.create(n)
+	for i = 1, n do
+		local v = select(i, ...)
+		parts[i] = typeof(v) .. ":" .. tostring(v)
+	end
+	return table.concat(parts, "\0")
 end
 
 --[=[
@@ -52,57 +261,74 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useTimeout(fn: () -> (), delayMs: number)
 		local connection = task.delay(delayMs / 1000, fn)
 		addCleanup(function()
-			task.cancel(connection)
+			pcall(task.cancel, connection)
 		end)
 		return connection
 	end
 
 	function scope:useInterval(fn: () -> (), intervalMs: number)
+		local sec = intervalMs / 1000
 		local connection = task.spawn(function()
 			while true do
-				task.wait(intervalMs / 1000)
+				task.wait(sec)
 				fn()
 			end
 		end)
 		addCleanup(function()
-			task.cancel(connection)
+			pcall(task.cancel, connection)
 		end)
 		return connection
 	end
 
-	do
-		function scope:useTween(target: any, info: TweenInfo, goals: {[string]: any}, callback: (() -> ())?)
-			local tween = Tween.Tween(target, info, goals, callback)
-			addCleanup(function()
-				tween.Cancel()
-			end)
-			return tween
-		end
+	function scope:useTween(target: any, info: TweenInfo, goals: { [string]: any }, callback: (() -> ())?)
+		local tween = Tween.to(target, info, goals, callback)
+		addCleanup(function()
+			tween.cancel()
+		end)
+		return tween
 	end
 
 	function scope:useDebounce(fn: (...any) -> (), delayMs: number)
-		local lastCall = 0
-		local pending = nil
+		local pending: thread? = nil
+		local delaySec = delayMs / 1000
 		addCleanup(function()
-			if pending then task.cancel(pending) end
+			if pending ~= nil then
+				pcall(task.cancel, pending)
+				pending = nil
+			end
 		end)
 		return function(...)
-			local now = os.clock() * 1000
-			local args = table.pack(...)
-			if pending then task.cancel(pending) end
-			pending = task.delay(delayMs / 1000, function()
-				lastCall = os.clock() * 1000
-				pending = nil
-				fn(table.unpack(args))
-			end)
+			if pending ~= nil then
+				pcall(task.cancel, pending)
+			end
+			local n = select("#", ...)
+			if n == 0 then
+				pending = task.delay(delaySec, function()
+					pending = nil
+					fn()
+				end)
+			elseif n == 1 then
+				local a1 = ...
+				pending = task.delay(delaySec, function()
+					pending = nil
+					fn(a1)
+				end)
+			else
+				local args = table.pack(...)
+				pending = task.delay(delaySec, function()
+					pending = nil
+					fn(table.unpack(args, 1, args.n))
+				end)
+			end
 		end
 	end
 
 	function scope:useThrottle(fn: (...any) -> (), intervalMs: number)
 		local lastCall = 0
+		local intervalSec = intervalMs / 1000
 		return function(...)
-			local now = os.clock() * 1000
-			if now - lastCall >= intervalMs then
+			local now = os.clock()
+			if now - lastCall >= intervalSec then
 				lastCall = now
 				fn(...)
 			end
@@ -113,42 +339,34 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		return { current = initialValue }
 	end
 
-	function scope:useMemo(fn: () -> any, dependencies: {any})
+	function scope:useMemo(fn: () -> any, dependencies: { any })
 		local value = nil
 		local lastDeps = nil
-		local function depsEqual(a, b)
-			if #a ~= #b then return false end
-			for i = 1, #a do if a[i] ~= b[i] then return false end end
-			return true
-		end
 		return function()
-			local currentDeps = dependencies
-			if not lastDeps or not depsEqual(lastDeps, currentDeps) then
-				lastDeps = table.clone(currentDeps)
+			if not lastDeps or not depsEqual(lastDeps, dependencies) then
+				lastDeps = table.clone(dependencies)
 				value = fn()
 			end
 			return value
 		end
 	end
 
-	function scope:useEffect(fn: () -> (() -> ())?, dependencies: {any})
-		local cleanupFn = nil
+	function scope:useEffect(fn: () -> (() -> ())?, dependencies: { any })
+		local cleanupFn: (() -> ())? = nil
 		local lastDeps = nil
-		local function depsEqual(a, b)
-			if #a ~= #b then return false end
-			for i = 1, #a do if a[i] ~= b[i] then return false end end
-			return true
-		end
 		local function run()
-			local currentDeps = dependencies
-			if not lastDeps or not depsEqual(lastDeps, currentDeps) then
-				if cleanupFn then cleanupFn() end
-				lastDeps = table.clone(currentDeps)
+			if not lastDeps or not depsEqual(lastDeps, dependencies) then
+				if cleanupFn then
+					cleanupFn()
+				end
+				lastDeps = table.clone(dependencies)
 				cleanupFn = fn()
 			end
 		end
 		addCleanup(function()
-			if cleanupFn then cleanupFn() end
+			if cleanupFn then
+				cleanupFn()
+			end
 		end)
 		return run
 	end
@@ -156,19 +374,25 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	-- === ADVANCED HOOKS ===
 	function scope:useBatch(waitMs: number)
 		local pending = {}
-		local scheduled = nil
+		local scheduled: thread? = nil
+		local waitSec = waitMs / 1000
 		local function flush()
 			scheduled = nil
-			for _, fn in pending do fn() end
+			for i = 1, #pending do
+				pending[i]()
+			end
 			table.clear(pending)
 		end
 		addCleanup(function()
-			if scheduled then task.cancel(scheduled) end
+			if scheduled ~= nil then
+				pcall(task.cancel, scheduled)
+				scheduled = nil
+			end
 		end)
 		return function(fn: () -> ())
-			table.insert(pending, fn)
-			if not scheduled then
-				scheduled = task.delay(waitMs / 1000, flush)
+			pending[#pending + 1] = fn
+			if scheduled == nil then
+				scheduled = task.delay(waitSec, flush)
 			end
 		end
 	end
@@ -184,39 +408,48 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	end
 
 	function scope:useSpring(initialValue: number, stiffness: number?, damping: number?)
-		local st = stiffness or 180
-		local dmp = damping or 26
-		local vel = 0
-		local current = initialValue
-		local goal = initialValue
-		local conn = game:GetService("RunService").Heartbeat:Connect(function(dt)
-			local force = st * (goal - current)
-			vel = (vel + force * dt) * math.clamp(1 - dmp * dt, 0, 1)
-			current = current + vel * dt
+		-- [1]=goal, [2]=current, [3]=vel, [4]=stiffness, [5]=damping, [6]=poolIndex (0=asleep)
+		local s = { initialValue, initialValue, 0, stiffness or 180, damping or 26, 0 }
+		addCleanup(function()
+			sleepSpring(s)
 		end)
-		addCleanup(function() conn:Disconnect() end)
 		return {
-			set = function(v) goal = v end,
-			get = function() return current end,
-			immediate = function(v) goal = v current = v vel = 0 end
+			set = function(v: number)
+				s[1] = v
+				wakeSpring(s)
+			end,
+			get = function(): number
+				return s[2]
+			end,
+			immediate = function(v: number)
+				s[1] = v
+				s[2] = v
+				s[3] = 0
+				sleepSpring(s)
+			end,
 		}
 	end
 
 	function scope:useCache(ttlMs: number, resolver: (...any) -> any)
-		local cache = {}
+		local cache: { [any]: { value: any, expiresAt: number } } = {}
+		local ttlSec = ttlMs / 1000
 		return function(...)
-			local key = table.concat({...}, "\0")
+			local key = buildSafeCacheKey(select("#", ...), ...)
+			local now = os.clock()
 			local entry = cache[key]
-			if entry and os.clock() * 1000 - entry.time < ttlMs then
-				return entry.value
+			if entry ~= nil then
+				if now < entry.expiresAt then
+					return entry.value
+				end
+				cache[key] = nil
 			end
 			local value = resolver(...)
-			cache[key] = { value = value, time = os.clock() * 1000 }
+			cache[key] = { value = value, expiresAt = now + ttlSec }
 			return value
 		end
 	end
 
-	function scope:useOnce(key: string, fn: () -> ())
+	function scope:useOnce(_key: string, fn: () -> ())
 		local ran = false
 		return function()
 			if not ran then
@@ -234,15 +467,17 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	end
 
 	-- === WORLD QUERY HOOKS ===
-	function scope:useRaycast(params: RaycastParams?, trackPlayers: {Player}?)
+	function scope:useRaycast(params: RaycastParams?, trackPlayers: { Player }?)
 		local rp = params or RaycastParams.new()
 		rp.RespectCanCollide = true
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		return function(origin: Vector3, direction: Vector3, maxDistance: number?): RaycastResult?
@@ -250,14 +485,16 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 	end
 
-	function scope:useBlockcast(params: RaycastParams?, trackPlayers: {Player}?)
+	function scope:useBlockcast(params: RaycastParams?, trackPlayers: { Player }?)
 		local rp = params or RaycastParams.new()
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		return function(size: Vector3, origin: Vector3, direction: Vector3, maxDistance: number?): RaycastResult?
@@ -265,33 +502,37 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 	end
 
-	function scope:useShapecast(shape: any, params: RaycastParams?, trackPlayers: {Player}?)
+	function scope:useShapecast(shape: any, params: RaycastParams?, trackPlayers: { Player }?)
 		local rp = params or RaycastParams.new()
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		return function(cframe: CFrame, direction: Vector3, maxDistance: number?): RaycastResult?
-			if shape:IsA("Part") then
-				return workspace:Shapecast(shape, cframe, direction.Unit * (maxDistance or 1000), rp)
+			if typeof(shape) == "Instance" and shape:IsA("BasePart") then
+				return workspace:Shapecast(shape, direction.Unit * (maxDistance or 1000), rp)
 			else
 				return workspace:Spherecast(cframe.Position, shape, direction.Unit * (maxDistance or 1000), rp)
 			end
 		end
 	end
 
-	function scope:useSpherecast(radius: number, params: RaycastParams?, trackPlayers: {Player}?)
+	function scope:useSpherecast(radius: number, params: RaycastParams?, trackPlayers: { Player }?)
 		local rp = params or RaycastParams.new()
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		return function(origin: Vector3, direction: Vector3, maxDistance: number?): RaycastResult?
@@ -299,14 +540,16 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 	end
 
-	function scope:useBoxcast(size: Vector3, params: RaycastParams?, trackPlayers: {Player}?)
+	function scope:useBoxcast(size: Vector3, params: RaycastParams?, trackPlayers: { Player }?)
 		local rp = params or RaycastParams.new()
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		return function(cframe: CFrame, direction: Vector3, maxDistance: number?): RaycastResult?
@@ -314,23 +557,27 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 	end
 
-	function scope:useTouched(target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: {Player}?)
+	function scope:useTouched(target: Instance | () -> CFrame, radius: number?, params: OverlapParams?, trackPlayers: { Player }?)
 		local rp = params or OverlapParams.new()
 		rp.RespectCanCollide = false
-		local enterCallbacks = {}
-		local exitCallbacks = {}
-		local lastHits = {}
+		local callbacks: { (Instance, boolean) -> () } = {}
+		local lastHits: { [Instance]: boolean } = {}
+		local currentHits: { [Instance]: boolean } = {}
 
 		if trackPlayers then
 			local conns = trackCharacters(rp, trackPlayers)
-			for _, conn in conns do
-				addCleanup(function() conn:Disconnect() end)
-			end
+			addCleanup(function()
+				for _, conn in conns do
+					conn:Disconnect()
+				end
+			end)
 		end
 
 		local getCFrame: () -> CFrame
 		if typeof(target) == "Instance" then
-			getCFrame = function() return target.CFrame end
+			getCFrame = function()
+				return (target :: any).CFrame
+			end
 		elseif type(target) == "function" then
 			getCFrame = target
 		else
@@ -338,115 +585,140 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 
 		local detectionRadius = radius or 0.5
+		local conn: RBXScriptConnection? = nil
 
-		local conn = game:GetService("RunService").Heartbeat:Connect(function()
+		local function stepTouched()
 			local cf = getCFrame()
 			local parts = workspace:GetPartBoundsInRadius(cf.Position, detectionRadius, rp)
-			if #parts > 0 then
-				-- print(`[useTouched] Found {#parts} parts within {detectionRadius} studs`)
-			end
-			local current = {}
+			table.clear(currentHits)
 
-			for _, part in parts do
-				current[part] = true
+			for i = 1, #parts do
+				local part = parts[i]
+				currentHits[part] = true
 				if not lastHits[part] then
-					-- print(`[useTouched] Part entered: {part.Name}, {target}`)
-					for _, cb in enterCallbacks do
-						task.spawn(cb, part, true)
+					for j = 1, #callbacks do
+						spawnPooled(callbacks[j], part, true)
 					end
 				end
 			end
 
 			for part in lastHits do
-				if not current[part] then
-					-- print(`[useTouched] Part exited: {part.Name}`)
-					for _, cb in exitCallbacks do
-						task.spawn(cb, part, false)
+				if not currentHits[part] then
+					for j = 1, #callbacks do
+						spawnPooled(callbacks[j], part, false)
 					end
 				end
 			end
 
-			lastHits = current
-		end)
+			lastHits, currentHits = currentHits, lastHits
+		end
 
-		addCleanup(function() conn:Disconnect() end)
+		local function ensurePolling()
+			if conn == nil and #callbacks > 0 then
+				conn = RunService.Heartbeat:Connect(stepTouched)
+			elseif conn ~= nil and #callbacks == 0 then
+				conn:Disconnect()
+				conn = nil
+				table.clear(lastHits)
+			end
+		end
+
+		addCleanup(function()
+			if conn ~= nil then
+				conn:Disconnect()
+				conn = nil
+			end
+			table.clear(callbacks)
+			table.clear(lastHits)
+			table.clear(currentHits)
+		end)
 
 		return {
 			Connect = function(_, callback: (otherPart: Instance, isEntering: boolean) -> ())
-				table.insert(enterCallbacks, callback)
-				table.insert(exitCallbacks, callback)
+				callbacks[#callbacks + 1] = callback
+				ensurePolling()
 				return {
 					Disconnect = function()
-						local idx = table.find(enterCallbacks, callback)
-						if idx then table.remove(enterCallbacks, idx) end
-						idx = table.find(exitCallbacks, callback)
-						if idx then table.remove(exitCallbacks, idx) end
-					end
+						local idx = table.find(callbacks, callback)
+						if idx ~= nil then
+							table.remove(callbacks, idx)
+							ensurePolling()
+						end
+					end,
 				}
 			end,
-			Once = function(self, callback: (otherPart: Instance, isEntering: boolean) -> ())
+			Once = function(selfRef, callback: (otherPart: Instance, isEntering: boolean) -> ())
 				local connection
-				connection = self:Connect(function(part, isEntering)
+				connection = selfRef:Connect(function(part, isEntering)
 					connection:Disconnect()
 					callback(part, isEntering)
 				end)
 				return connection
 			end,
 			DisconnectAll = function()
-				table.clear(enterCallbacks)
-				table.clear(exitCallbacks)
-			end
+				table.clear(callbacks)
+				ensurePolling()
+			end,
 		}
 	end
 
 	function scope:observeTag(tag: string, callback: (Instance, boolean) -> ())
-		local observed = {}
+		local hub = getOrCreateTagHub(tag)
+		hub.listeners[#hub.listeners + 1] = callback
 
-		local function emit(inst: Instance, isTagged: boolean)
-			task.spawn(callback, inst, isTagged)
+		for inst in hub.instances do
+			spawnPooled(callback, inst, true)
 		end
-
-		local function handleAdded(inst: Instance)
-			if observed[inst] then
-				return
-			end
-			observed[inst] = true
-			emit(inst, true)
-		end
-
-		local function handleRemoved(inst: Instance)
-			if not observed[inst] then
-				return
-			end
-			observed[inst] = nil
-			emit(inst, false)
-		end
-
-		for _, inst in CollectionService:GetTagged(tag) do
-			handleAdded(inst)
-		end
-
-		local addedConnection = CollectionService:GetInstanceAddedSignal(tag):Connect(handleAdded)
-		local removedConnection = CollectionService:GetInstanceRemovedSignal(tag):Connect(handleRemoved)
 
 		addCleanup(function()
-			addedConnection:Disconnect()
-			removedConnection:Disconnect()
-			table.clear(observed)
+			releaseTagListener(hub, callback)
 		end)
 	end
 
-	function scope:useTagged(tag: string, onAdded: (Instance) -> (), onRemoved: ((Instance) -> ())?)
-		scope:observeTag(tag, function(inst: Instance, isTagged: boolean)
+	function scope:useTagged(tag: string, onAdded: (Instance) -> any, onRemoved: ((Instance) -> ())?)
+		local hub = getOrCreateTagHub(tag)
+		local perInstanceCleanups: { [Instance]: () -> () }? = nil
+
+		local function listener(inst: Instance, isTagged: boolean)
 			if isTagged then
-				onAdded(inst)
-			elseif onRemoved then
-				onRemoved(inst)
+				local cleanup = onAdded(inst)
+				if type(cleanup) == "function" then
+					if perInstanceCleanups == nil then
+						perInstanceCleanups = {}
+					end
+					perInstanceCleanups[inst] = cleanup
+				end
+			else
+				if perInstanceCleanups ~= nil then
+					local cleanup = perInstanceCleanups[inst]
+					if cleanup ~= nil then
+						perInstanceCleanups[inst] = nil
+						cleanup()
+					end
+				end
+				if onRemoved ~= nil then
+					onRemoved(inst)
+				end
+			end
+		end
+
+		hub.listeners[#hub.listeners + 1] = listener
+		for inst in hub.instances do
+			spawnPooled(listener, inst, true)
+		end
+
+		addCleanup(function()
+			releaseTagListener(hub, listener)
+			if perInstanceCleanups ~= nil then
+				for _, cleanup in perInstanceCleanups do
+					cleanup()
+				end
+				table.clear(perInstanceCleanups)
 			end
 		end)
 	end
 
-	function scope:getTagged(tag: string): {Instance}
+	function scope:getTagged(tag: string): { Instance }
 		return CollectionService:GetTagged(tag)
 	end
 
