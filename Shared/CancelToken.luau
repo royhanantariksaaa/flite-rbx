@@ -7,10 +7,9 @@
 	Cooperative cancellation token for async framework operations.
 ]=]
 
-local HttpService = game:GetService("HttpService")
-
 local CancelToken = {}
 CancelToken.__index = CancelToken
+local nextTokenId = 0
 
 --[=[
 	Create a new uncancelled token.
@@ -18,8 +17,9 @@ CancelToken.__index = CancelToken
 	@return CancelToken -- token passed to cancellable operations
 ]=]
 function CancelToken.new()
+	nextTokenId += 1
 	local self = setmetatable({}, CancelToken)
-	self.id = HttpService:GenerateGUID(false)
+	self.id = "ct_" .. tostring(nextTokenId)
 	self._cancelled = false
 	self._reason = nil
 	self._listeners = {}

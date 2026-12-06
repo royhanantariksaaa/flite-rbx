@@ -140,9 +140,29 @@ function PersistentBridge.wire(
 		alive = false
 		playerAddedConnection:Disconnect()
 		playerRemovingConnection:Disconnect()
+		local toFlush = {}
 		for player in pairs(playerObservers) do
-			handleRemoving(player, "ServerShutdown")
+			toFlush[#toFlush + 1] = player
 		end
+		local remaining = #toFlush
+		if remaining == 0 then
+			return
+		end
+		local done = Instance.new("BindableEvent")
+		for i = 1, remaining do
+			local plr = toFlush[i]
+			task.spawn(function()
+				pcall(handleRemoving, plr, "ServerShutdown")
+				remaining -= 1
+				if remaining == 0 then
+					done:Fire()
+				end
+			end)
+		end
+		if remaining > 0 then
+			done.Event:Wait()
+		end
+		done:Destroy()
 	end
 end
 

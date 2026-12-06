@@ -477,33 +477,55 @@ local PlayerRegistry = {
 	_nextId = 0
 }
 
+local Players = game:GetService("Players")
+
 if IS_SERVER then
---[=[
-	Assigns or returns a compact numeric id for a Player.
-	@param player player: Player
-	@return number
-]=]
 	function PlayerRegistry.assignId(player: Player)
-		local id = table.remove(PlayerRegistry._freeIds) or PlayerRegistry._nextId
-		if not PlayerRegistry._freeIds[1] then PlayerRegistry._nextId += 1 end
+		local id = table.remove(PlayerRegistry._freeIds)
+		if id == nil then
+			id = PlayerRegistry._nextId
+			PlayerRegistry._nextId += 1
+		end
 		PlayerRegistry._idToPlayer[id] = player
 		player:SetAttribute("_RegistryID", id)
 		return id
 	end
-	
-	game:GetService("Players").PlayerAdded:Connect(PlayerRegistry.assignId)
-	for _, p in game:GetService("Players"):GetPlayers() do PlayerRegistry.assignId(p) end
-	
-	game:GetService("Players").PlayerRemoving:Connect(function(player)
+
+	Players.PlayerAdded:Connect(PlayerRegistry.assignId)
+	for _, p in Players:GetPlayers() do
+		PlayerRegistry.assignId(p)
+	end
+
+	Players.PlayerRemoving:Connect(function(player)
 		local id = player:GetAttribute("_RegistryID")
-		if id then
+		if id ~= nil then
 			PlayerRegistry._idToPlayer[id] = nil
-			-- Only keep up to MAX_FREE_IDS to prevent unbounded memory growth
 			if #PlayerRegistry._freeIds < MAX_FREE_IDS then
 				table.insert(PlayerRegistry._freeIds, id)
 			end
-			-- If we exceed the limit, we simply don't recycle this ID
-			-- The ID space is large enough (65535) that this is acceptable
+		end
+	end)
+else
+	local function trackClientPlayer(player: Player)
+		local id = player:GetAttribute("_RegistryID")
+		if id ~= nil then
+			PlayerRegistry._idToPlayer[id] = player
+		end
+		player:GetAttributeChangedSignal("_RegistryID"):Connect(function()
+			local nextId = player:GetAttribute("_RegistryID")
+			if nextId ~= nil then
+				PlayerRegistry._idToPlayer[nextId] = player
+			end
+		end)
+	end
+	for _, p in Players:GetPlayers() do
+		trackClientPlayer(p)
+	end
+	Players.PlayerAdded:Connect(trackClientPlayer)
+	Players.PlayerRemoving:Connect(function(player)
+		local id = player:GetAttribute("_RegistryID")
+		if id ~= nil and PlayerRegistry._idToPlayer[id] == player then
+			PlayerRegistry._idToPlayer[id] = nil
 		end
 	end)
 end
@@ -514,9 +536,17 @@ end
 	@return Player?
 ]=]
 function PlayerRegistry.getPlayer(id: number): Player?
-	if IS_SERVER then return PlayerRegistry._idToPlayer[id] end
-	for _, player in game:GetService("Players"):GetPlayers() do
-		if player:GetAttribute("_RegistryID") == id then return player end
+	local cached = PlayerRegistry._idToPlayer[id]
+	if cached ~= nil then
+		return cached
+	end
+	if not IS_SERVER then
+		for _, player in Players:GetPlayers() do
+			if player:GetAttribute("_RegistryID") == id then
+				PlayerRegistry._idToPlayer[id] = player
+				return player
+			end
+		end
 	end
 	return nil
 end

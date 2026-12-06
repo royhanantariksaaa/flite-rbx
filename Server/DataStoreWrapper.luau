@@ -101,13 +101,14 @@ else
 	getDataStore = getRealDataStore
 end
 
--- DataStore helpers with retry
+-- DataStore helpers with jittered backoff retry
 local function dsGetAsync(datastore: DataStore, key: string): (boolean, any)
 	local success, result = pcall(datastore.GetAsync, datastore, key)
 	if success then
 		return true, result
 	end
 
+	task.wait(0.5 + math.random() * 0.5)
 	local success2, result2 = pcall(datastore.GetAsync, datastore, key)
 	if success2 then
 		return true, result2
@@ -122,6 +123,7 @@ local function dsUpdateAsync(datastore: DataStore, key: string, transformFn: (an
 		return true, result, info
 	end
 
+	task.wait(0.5 + math.random() * 0.5)
 	local success2, result2, info2 = pcall(datastore.UpdateAsync, datastore, key, transformFn)
 	if success2 then
 		return true, result2, info2
