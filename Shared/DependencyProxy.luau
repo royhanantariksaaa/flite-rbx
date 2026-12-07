@@ -1,21 +1,16 @@
+--!native
 --!optimize 2
 --[=[
 	@module DependencyProxy
 	@within Flite
 
 	DependencyProxy
-	Creates a lazy proxy that resolves a dependency on first access and
-	auto-binds function calls to the resolved dependency table.
+	Creates a lazy proxy that resolves a dependency on first access and caches
+	auto-bound method wrappers via `rawset` (0 per-call closure allocations).
 ]=]
 
 local DependencyProxy = {}
 
---[=[
-	Creates a lazy dependency proxy that resolves members on demand.
-	@param dependencyName dependencyName: string
-	@param resolveFn Resolves the backing dependency by name.
-	@return any
-]=]
 function DependencyProxy.create(dependencyName: string, resolveFn: (string) -> any, notFoundMessage: string)
 	local proxy = {}
 	local resolved = nil
@@ -31,9 +26,12 @@ function DependencyProxy.create(dependencyName: string, resolveFn: (string) -> a
 
 			local value = resolved[key]
 			if type(value) == "function" then
-				return function(_, ...)
-					return value(resolved, ...)
+				local target = resolved
+				local bound = function(_, ...)
+					return value(target, ...)
 				end
+				rawset(proxy, key, bound)
+				return bound
 			end
 			return value
 		end,
