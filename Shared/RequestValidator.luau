@@ -420,17 +420,17 @@ local function runCompiledMiddlewareList(entries: { any }, ctx: any, args: any, 
 end
 
 --[=[
-	Zero-copy packed argument validation used by NetworkDispatcher.
+	Pre-decode access gate (assertActive + rateLimit + permission policy).
+	Called before buffer deserialization so unauthorized/spamming clients cannot burn decode CPU.
 ]=]
-function RequestValidator.validatePacked(
+function RequestValidator.checkAccess(
 	player: Player,
 	serviceName: string,
 	service: any,
 	entryName: string,
 	config: any,
 	metadata: any?,
-	requestContext: any?,
-	args: any
+	requestContext: any?
 ): (boolean, any?)
 	if requestContext and type(requestContext.assertActive) == "function" then
 		local activeOk, activeErr = requestContext:assertActive()
@@ -476,6 +476,40 @@ function RequestValidator.validatePacked(
 			)
 		end
 	end
+
+	return true, nil
+end
+
+--[=[
+	Zero-copy packed argument validation used by NetworkDispatcher.
+]=]
+function RequestValidator.validatePacked(
+	player: Player,
+	serviceName: string,
+	service: any,
+	entryName: string,
+	config: any,
+	metadata: any?,
+	requestContext: any?,
+	args: any,
+	skipAccessCheck: boolean?
+): (boolean, any?)
+	if not skipAccessCheck then
+		local accessOk, accessErr = RequestValidator.checkAccess(
+			player,
+			serviceName,
+			service,
+			entryName,
+			config,
+			metadata,
+			requestContext
+		)
+		if not accessOk then
+			return false, accessErr
+		end
+	end
+
+	local plan = getPlan(config)
 
 	-- 3. Compiled Argument Validation
 	local validateArgs = plan.validateArgs

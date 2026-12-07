@@ -25,6 +25,9 @@ local CONTROL_CANCEL_SIGNAL = "CancelRequest"
 local STREAM_SERVICE = "__FrameworkStream"
 local STREAM_PROGRESS_SIGNAL = "Progress"
 local BUFFER_RETURN_TAG = "__frameworkBufferReturn"
+local MAX_BUFFER_BYTES = 65536
+local MAX_CANCELLED_PER_PLAYER = 64
+local MAX_CANCEL_TOKEN_LEN = 64
 
 local EMPTY_INST: { Instance } = table.freeze({}) :: any
 local EMPTY_CONFIG = {}
@@ -140,8 +143,10 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local unreliableSignalEvent: UnreliableRemoteEvent = FrameworkComm:FindFirstChild("UnreliableSignalEvent") :: UnreliableRemoteEvent
 	local methodEvent: RemoteFunction = FrameworkComm:FindFirstChild("MethodEvent") :: RemoteFunction
 	local cancelledRequestsByPlayer: { [Player]: { [string]: boolean } } = {}
+	local cancelledCountsByPlayer: { [Player]: number } = {}
 	local playerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
 		cancelledRequestsByPlayer[player] = nil
+		cancelledCountsByPlayer[player] = nil
 	end)
 
 	local function decodePayloadArgs(
@@ -155,11 +160,31 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		requestContext: any?,
 		...: any
 	): (boolean, any, any?)
+		-- Security: enforce rateLimit + allow policy BEFORE deserializing untrusted buffers
+		local accessOk, accessErr = RequestValidator.checkAccess(
+			player,
+			serviceName,
+			service,
+			entryName,
+			config,
+			metadata,
+			requestContext
+		)
+		if not accessOk then
+			return false, nil, accessErr
+		end
+
 		local args: any
 		local deserializer = dispatchMeta.argsDeserializer
 		if deserializer ~= false then
 			local first = select(1, ...)
 			if type(first) == "buffer" then
+				if buffer.len(first) > MAX_BUFFER_BYTES then
+					return false, nil, FrameworkError.new(
+						FrameworkError.Codes.ValidationError,
+						`buffer payload too large for {serviceName}.{entryName}`
+					)
+				end
 				local inst = select(2, ...)
 				local success, result = pcall(deserializer, first, inst or EMPTY_INST)
 				if not success then
@@ -184,7 +209,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			config,
 			metadata,
 			requestContext,
-			args
+			args,
+			true
 		)
 		return isValid, args, validationError
 	end
@@ -291,13 +317,20 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local function handleSignalEvent(player, serviceName, signalName, ...)
 		if serviceName == CONTROL_SERVICE and signalName == CONTROL_CANCEL_SIGNAL then
 			local tokenId = ...
-			if type(tokenId) == "string" and #tokenId > 0 then
+			if type(tokenId) == "string" and #tokenId > 0 and #tokenId <= MAX_CANCEL_TOKEN_LEN then
+				local count = cancelledCountsByPlayer[player] or 0
+				if count >= MAX_CANCELLED_PER_PLAYER then
+					return
+				end
 				local bucket = cancelledRequestsByPlayer[player]
 				if not bucket then
 					bucket = {}
 					cancelledRequestsByPlayer[player] = bucket
 				end
-				bucket[tokenId] = true
+				if not bucket[tokenId] then
+					bucket[tokenId] = true
+					cancelledCountsByPlayer[player] = count + 1
+				end
 			end
 			return
 		end
@@ -356,10 +389,14 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 
 	local function dispatchMethod(player, serviceName, methodName, metadata, ...)
 		local tokenId = if metadata ~= nil then metadata.cancelTokenId else nil
-		if type(tokenId) == "string" and #tokenId > 0 then
+		if type(tokenId) == "string" and #tokenId > 0 and #tokenId <= MAX_CANCEL_TOKEN_LEN then
 			local bucket = cancelledRequestsByPlayer[player]
 			if bucket and bucket[tokenId] == true then
 				bucket[tokenId] = nil
+				local c = cancelledCountsByPlayer[player]
+				if c and c > 0 then
+					cancelledCountsByPlayer[player] = c - 1
+				end
 				return nil, FrameworkError.new(FrameworkError.Codes.Canceled, "Request canceled")
 			end
 		end
