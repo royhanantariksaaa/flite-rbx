@@ -73,6 +73,13 @@ function RequestContext:assertActive(): (boolean, any?)
 		local bucket = self._cancelledRequests[self.player]
 		if bucket and bucket[tokenId] == true then
 			bucket[tokenId] = nil
+			local counts = self._cancelledCounts
+			if counts then
+				local c = counts[self.player]
+				if c and c > 0 then
+					counts[self.player] = c - 1
+				end
+			end
 			return false, FrameworkError.new(
 				FrameworkError.Codes.Canceled,
 				`Request canceled in {self.scope}.{self.method}`
@@ -241,6 +248,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			_startedAt = os.clock(),
 			_tokenId = tokenId,
 			_cancelledRequests = cancelledRequestsByPlayer,
+			_cancelledCounts = cancelledCountsByPlayer,
 		}, RequestContext)
 
 		local activeOk, activeErr = requestContext:assertActive()
@@ -307,14 +315,21 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	end
 
 	local stateConnection = stateEvent.OnServerEvent:Connect(function(player, serviceName, fieldName)
+		if type(serviceName) ~= "string" or type(fieldName) ~= "string" then
+			return
+		end
 		local service = services[serviceName]
-		if service and service[fieldName] and type(service[fieldName].get) == "function" then
-			stateEvent:FireClient(player, serviceName, fieldName, service[fieldName]:get(player))
+		local state = if service then service[fieldName] else nil
+		if type(state) == "table" and state.isState == true and state._replicateToClients == true and type(state.get) == "function" then
+			stateEvent:FireClient(player, serviceName, fieldName, state:get(player))
 		end
 	end)
 
 	-- Handler for both reliable and unreliable network signals
 	local function handleSignalEvent(player, serviceName, signalName, ...)
+		if type(serviceName) ~= "string" or type(signalName) ~= "string" then
+			return
+		end
 		if serviceName == CONTROL_SERVICE and signalName == CONTROL_CANCEL_SIGNAL then
 			local tokenId = ...
 			if type(tokenId) == "string" and #tokenId > 0 and #tokenId <= MAX_CANCEL_TOKEN_LEN then
@@ -388,6 +403,9 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local unreliableSignalConnection = unreliableSignalEvent.OnServerEvent:Connect(handleSignalEvent)
 
 	local function dispatchMethod(player, serviceName, methodName, metadata, ...)
+		if type(serviceName) ~= "string" or type(methodName) ~= "string" then
+			return nil, FrameworkError.new(FrameworkError.Codes.ValidationError, "Invalid service or method name")
+		end
 		local tokenId = if metadata ~= nil then metadata.cancelTokenId else nil
 		if type(tokenId) == "string" and #tokenId > 0 and #tokenId <= MAX_CANCEL_TOKEN_LEN then
 			local bucket = cancelledRequestsByPlayer[player]

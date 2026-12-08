@@ -243,14 +243,34 @@ function DataStoreWrapper.createStore(opts: {
 		end
 	end)
 
-	-- Auto-flush all sessions on server shutdown
+	-- Auto-flush all sessions in parallel and wait for completion on server shutdown
 	game:BindToClose(function()
 		store._flushAlive = false
+		local keys = {}
 		for key in store._sessions do
+			table.insert(keys, key)
+		end
+		local remaining = #keys
+		if remaining == 0 then
+			return
+		end
+		local done = Instance.new("BindableEvent")
+		for _, key in keys do
 			task.spawn(function()
-				DataStoreWrapper.stopSession(store, key)
+				local ok, err = pcall(DataStoreWrapper.stopSession, store, key)
+				if not ok then
+					warn(`[DataStoreWrapper] BindToClose stopSession failed for "{key}": {err}`)
+				end
+				remaining -= 1
+				if remaining <= 0 then
+					done:Fire()
+				end
 			end)
 		end
+		if remaining > 0 then
+			done.Event:Wait()
+		end
+		done:Destroy()
 	end)
 
 	return store
