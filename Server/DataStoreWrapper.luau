@@ -30,7 +30,12 @@
 ]=]
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
+
+local SESSION_SERVER_ID = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
+local LOCK_TTL_SEC = 600 -- 10 minutes stale-lock auto-expiry after hard server crash
+local LOCK_ACQUIRE_ATTEMPTS = 4
 
 local DataStoreWrapper = {}
 
@@ -311,17 +316,68 @@ function DataStoreWrapper.startSession(store: Store, key: string): { [string]: a
 		observers = {},
 	}
 
-	-- Read from DataStore
-	local success, record = dsGetAsync(store.Source, key)
+	-- Atomically read + acquire cross-server session lock via UpdateAsync
+	local success = false
+	local record: any = nil
+	local lockContended = false
 
-	if not success then
-		-- Read failed during outage: serve defaults read-only so we NEVER wipe real saved data
+	for attempt = 1, LOCK_ACQUIRE_ATTEMPTS do
+		lockContended = false
+		record = nil
+		local now = os.time()
+		local ok = dsUpdateAsync(store.Source, key, function(current: any)
+			if type(current) == "table" and type(current._lock) == "table" then
+				local lockJob = current._lock.jobId
+				local lockAt = current._lock.updatedAt or 0
+				if lockJob ~= nil and lockJob ~= SESSION_SERVER_ID and (now - lockAt) < LOCK_TTL_SEC then
+					lockContended = true
+					return nil -- abort write; another live server owns this session
+				end
+			end
+
+			if current == nil then
+				record = nil
+				return {
+					_version = #store.Schema.Migrations,
+					data = deepClone(store.Schema.Initial),
+					_lock = { jobId = SESSION_SERVER_ID, updatedAt = now },
+				}
+			end
+
+			record = current
+			if type(current) == "table" then
+				current._lock = { jobId = SESSION_SERVER_ID, updatedAt = now }
+				return current
+			end
+			return {
+				_version = 0,
+				data = current,
+				_lock = { jobId = SESSION_SERVER_ID, updatedAt = now },
+			}
+		end)
+
+		if ok and not lockContended then
+			success = true
+			break
+		end
+		if lockContended and attempt < LOCK_ACQUIRE_ATTEMPTS then
+			task.wait(0.5 * attempt)
+		elseif not lockContended then
+			break
+		end
+	end
+
+	if not success or lockContended then
+		-- Outage or active lock held by another server: serve defaults read-only so we NEVER wipe or dupe data
 		session.loadFailed = true
 		session.data = deepClone(store.Schema.Initial)
-		warn(`[Flite.DataStoreWrapper] Load failed for "{key}"; session opened in read-only fallback mode to prevent data wipe`)
+		warn(
+			`[Flite.DataStoreWrapper] {if lockContended then "Session lock held by another server" else "Load failed"} for "{key}"; opened read-only fallback`
+		)
 	elseif record ~= nil then
-		local version = record._version or 0
-		local migrated = migrateData(store.Schema, record.data or record, version)
+		local version = if type(record) == "table" then (record._version or 0) else 0
+		local rawPayload = if type(record) == "table" and record.data ~= nil then record.data else record
+		local migrated = migrateData(store.Schema, rawPayload, version)
 		if migrated ~= nil then
 			session.data = migrated
 		else
@@ -421,7 +477,7 @@ end
 	@param key string -- session key
 	@return boolean -- true when data is clean or saved successfully
 ]=]
-function DataStoreWrapper.flush(store: Store, key: string): boolean
+function DataStoreWrapper.flush(store: Store, key: string, releaseLock: boolean?): boolean
 	local session = store._sessions[key]
 	if not session then
 		return true
@@ -442,23 +498,38 @@ function DataStoreWrapper.flush(store: Store, key: string): boolean
 		ev.Event:Wait()
 	end
 
-	if not session.dirty then
+	if not session.dirty and not releaseLock then
 		return true
 	end
 
 	session.flushing = true
 	local targetVersion = session.dirtyVersion
 	local dataSnapshot = deepClone(session.data)
-	local dataToSave = {
+	local now = os.time()
+	local dataToSave: any = {
 		_version = #store.Schema.Migrations,
 		data = dataSnapshot,
+		_lock = if releaseLock then nil else { jobId = SESSION_SERVER_ID, updatedAt = now },
 	}
 
-	local success = dsUpdateAsync(store.Source, key, function()
+	local lockLost = false
+	local success = dsUpdateAsync(store.Source, key, function(current: any)
+		if type(current) == "table" and type(current._lock) == "table" then
+			local lockJob = current._lock.jobId
+			local lockAt = current._lock.updatedAt or 0
+			if lockJob ~= nil and lockJob ~= SESSION_SERVER_ID and (now - lockAt) < LOCK_TTL_SEC then
+				lockLost = true
+				return nil -- refuse to overwrite another server's active session
+			end
+		end
 		return dataToSave
 	end)
 
-	if success then
+	if lockLost then
+		session.loadFailed = true
+		success = false
+		warn(`[Flite.DataStoreWrapper] Session lock lost for "{key}"; aborting write to prevent rollback`)
+	elseif success then
 		if session.dirtyVersion == targetVersion then
 			session.dirty = false
 		end
@@ -477,7 +548,7 @@ function DataStoreWrapper.flush(store: Store, key: string): boolean
 end
 
 --[=[
-	Flush dirty data and end the session.
+	Flush dirty data, release cross-server session lock, and end the session.
 
 	@param store Store -- store returned by `createStore`
 	@param key string -- session key
@@ -489,11 +560,11 @@ function DataStoreWrapper.stopSession(store: Store, key: string)
 	end
 	session.closing = true
 
-	-- Flush if dirty (re-check in case an update arrived during an in-flight flush)
-	if session.dirty and not session.loadFailed then
-		DataStoreWrapper.flush(store, key)
+	-- Flush & release cross-server session lock (re-check if an update arrived mid-flush)
+	if not session.loadFailed then
+		DataStoreWrapper.flush(store, key, true)
 		if session.dirty and not session.loadFailed then
-			DataStoreWrapper.flush(store, key)
+			DataStoreWrapper.flush(store, key, true)
 		end
 	end
 

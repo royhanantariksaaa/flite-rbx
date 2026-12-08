@@ -151,9 +151,12 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local methodEvent: RemoteFunction = FrameworkComm:FindFirstChild("MethodEvent") :: RemoteFunction
 	local cancelledRequestsByPlayer: { [Player]: { [string]: boolean } } = {}
 	local cancelledCountsByPlayer: { [Player]: number } = {}
+	local stateSyncWindowByPlayer: { [Player]: { windowStart: number, count: number } } = {}
+	local MAX_STATE_SYNC_PER_SEC = 40
 	local playerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
 		cancelledRequestsByPlayer[player] = nil
 		cancelledCountsByPlayer[player] = nil
+		stateSyncWindowByPlayer[player] = nil
 	end)
 
 	local function decodePayloadArgs(
@@ -320,6 +323,22 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		if type(serviceName) ~= "string" or type(fieldName) ~= "string" then
 			return
 		end
+		-- Per-player sliding 1s rate limit to prevent StateEvent serialization spam
+		local now = os.clock()
+		local bucket = stateSyncWindowByPlayer[player]
+		if bucket == nil then
+			bucket = { windowStart = now, count = 1 }
+			stateSyncWindowByPlayer[player] = bucket
+		elseif now - bucket.windowStart >= 1 then
+			bucket.windowStart = now
+			bucket.count = 1
+		else
+			bucket.count += 1
+			if bucket.count > MAX_STATE_SYNC_PER_SEC then
+				return
+			end
+		end
+
 		local service = services[serviceName]
 		local state = if service then service[fieldName] else nil
 		if type(state) == "table" and state.isState == true and state._replicateToClients == true and type(state.get) == "function" then
