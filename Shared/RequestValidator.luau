@@ -326,6 +326,17 @@ local function getValidationReturns(config: any): any
 	return nil
 end
 
+-- Array-only Plan slot indices (GETTABLEN direct offsets, 0 hash probes per RPC)
+local P_RATELIMIT = 1
+local P_ONSPAM = 2
+local P_ALLOW = 3
+local P_ALLOW_MODE = 4
+local P_DENY_REASON = 5
+local P_MAX_ARGS = 6
+local P_VALID_ARGS = 7
+local P_VALID_RETURNS = 8
+local P_MIDDLEWARE = 9
+
 local function compilePlan(config: any)
 	local allow = config.allow
 	local allowMode = ALLOW_FAST_TRUE
@@ -346,17 +357,17 @@ local function compilePlan(config: any)
 	local onSpam = if type(config.onSpam) == "function" then config.onSpam else nil
 	local validationArgs = getValidationArgs(config)
 
-	return {
-		rateLimit = rateLimit,
-		onSpam = onSpam,
-		allow = allow,
-		allowMode = allowMode,
-		denyReason = denyReason,
-		maxArgs = if type(validationArgs) == "table" then #validationArgs else nil,
-		validateArgs = compileArgListValidator(validationArgs, "arg"),
-		validateReturns = compileArgListValidator(getValidationReturns(config), "return"),
-		middleware = compileMiddlewareEntries(config.middleware),
-	}
+	local plan = table.create(9)
+	plan[P_RATELIMIT] = rateLimit
+	plan[P_ONSPAM] = onSpam
+	plan[P_ALLOW] = allow
+	plan[P_ALLOW_MODE] = allowMode
+	plan[P_DENY_REASON] = denyReason
+	plan[P_MAX_ARGS] = if type(validationArgs) == "table" then #validationArgs else nil
+	plan[P_VALID_ARGS] = compileArgListValidator(validationArgs, "arg")
+	plan[P_VALID_RETURNS] = compileArgListValidator(getValidationReturns(config), "return")
+	plan[P_MIDDLEWARE] = compileMiddlewareEntries(config.middleware)
+	return plan
 end
 
 local function getPlan(config: any)
@@ -439,9 +450,9 @@ function RequestValidator.checkAccess(
 	local plan = getPlan(config)
 
 	-- 1. Rate Limiting (pointer-keyed by config table: 0 string allocations)
-	local rl = plan.rateLimit
+	local rl = plan[P_RATELIMIT]
 	if rl ~= nil then
-		if not checkRateLimit(player, config, rl, plan.onSpam) then
+		if not checkRateLimit(player, config, rl, plan[P_ONSPAM]) then
 			return false, FrameworkError.new(
 				FrameworkError.Codes.RateLimited,
 				`{serviceName}.{entryName} is rate limited`
@@ -450,14 +461,14 @@ function RequestValidator.checkAccess(
 	end
 
 	-- 2. Permissions (skips context allocation on allowAll / true / nil)
-	local allowMode = plan.allowMode
+	local allowMode = plan[P_ALLOW_MODE]
 	if allowMode == ALLOW_FAST_FALSE then
 		return false, FrameworkError.new(
 			FrameworkError.Codes.PermissionDenied,
-			plan.denyReason or `Permission denied for {serviceName}.{entryName}`
+			plan[P_DENY_REASON] or `Permission denied for {serviceName}.{entryName}`
 		)
 	elseif allowMode == ALLOW_EVAL then
-		local allowed, reason = PermissionPolicy.evaluate(plan.allow, {
+		local allowed, reason = PermissionPolicy.evaluate(plan[P_ALLOW], {
 			player = player,
 			service = service,
 			serviceName = serviceName,
@@ -509,7 +520,7 @@ function RequestValidator.validatePacked(
 	local plan = getPlan(config)
 
 	-- 3. Compiled Argument Validation
-	local maxArgs = plan.maxArgs
+	local maxArgs = plan[P_MAX_ARGS]
 	if maxArgs ~= nil and args.n > maxArgs then
 		return false, FrameworkError.new(
 			FrameworkError.Codes.ValidationError,
@@ -517,7 +528,7 @@ function RequestValidator.validatePacked(
 		)
 	end
 
-	local validateArgs = plan.validateArgs
+	local validateArgs = plan[P_VALID_ARGS]
 	if validateArgs ~= nil then
 		local ok, err = validateArgs(args)
 		if not ok then
@@ -529,7 +540,7 @@ function RequestValidator.validatePacked(
 	end
 
 	-- 4. Middleware chain (skipped completely with 0 allocations when empty)
-	local cfgMiddleware = plan.middleware
+	local cfgMiddleware = plan[P_MIDDLEWARE]
 	local svcMiddleware = if service ~= nil and type(service._middlewares) == "table" and #service._middlewares > 0
 		then service._middlewares
 		else nil
@@ -614,7 +625,7 @@ end
 ]=]
 function RequestValidator.validateReturns(serviceName: string, entryName: string, config: any, ...: any): boolean
 	local plan = getPlan(config)
-	local validateReturns = plan.validateReturns
+	local validateReturns = plan[P_VALID_RETURNS]
 	if validateReturns == nil then
 		return true
 	end
@@ -629,7 +640,7 @@ function RequestValidator.validateReturns(serviceName: string, entryName: string
 end
 
 function RequestValidator.hasReturnValidation(config: any): boolean
-	return getPlan(config).validateReturns ~= nil
+	return getPlan(config)[P_VALID_RETURNS] ~= nil
 end
 
 return RequestValidator

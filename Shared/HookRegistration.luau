@@ -130,37 +130,62 @@ local function releaseTagListener(hub: TagHub, listener: (Instance, boolean) -> 
 	end
 end
 
--- === SHARED AUTO-SLEEPING SPRING POOL FOR useSpring ===
-local activeSprings: { any } = {}
+-- === SHARED AUTO-SLEEPING BUFFER SoA SPRING POOL FOR useSpring ===
+-- Stride-24 buffer: +0 f32 goal, +4 f32 cur, +8 f32 vel, +12 f32 stiffness, +16 f32 damping, +20 u32 activeIdx (0=asleep)
+local SPRING_STRIDE = 24
+local springCap = 16
+local springBuf = buffer.create(springCap * SPRING_STRIDE)
+local springTop = 0
+local freeSpringHead = 0 -- intrusive freelist stored in +20 u32 when freed
+local activeSpringIds: { number } = table.create(16)
 local activeSpringCount = 0
 local springHeartbeat: RBXScriptConnection? = nil
 
+local function growSpringBuf(needed: number)
+	if needed <= springCap then
+		return
+	end
+	local newCap = springCap * 2
+	while newCap < needed do
+		newCap *= 2
+	end
+	local nextBuf = buffer.create(newCap * SPRING_STRIDE)
+	buffer.copy(nextBuf, 0, springBuf, 0, springTop * SPRING_STRIDE)
+	springBuf = nextBuf
+	springCap = newCap
+end
+
 local function stepSprings(dt: number)
 	local clampedDt = math.min(dt, 0.1)
+	local buf = springBuf
 	for i = activeSpringCount, 1, -1 do
-		local s = activeSprings[i]
-		local goal = s[1]
-		local cur = s[2]
-		local vel = s[3]
-		local force = s[4] * (goal - cur)
-		vel = (vel + force * clampedDt) * math.clamp(1 - s[5] * clampedDt, 0, 1)
+		local sid = activeSpringIds[i]
+		local off = (sid - 1) * SPRING_STRIDE
+		local goal = buffer.readf32(buf, off)
+		local cur = buffer.readf32(buf, off + 4)
+		local vel = buffer.readf32(buf, off + 8)
+		local stiff = buffer.readf32(buf, off + 12)
+		local damp = buffer.readf32(buf, off + 16)
+
+		local force = stiff * (goal - cur)
+		vel = (vel + force * clampedDt) * math.clamp(1 - damp * clampedDt, 0, 1)
 		cur += vel * clampedDt
 
 		if math.abs(goal - cur) < 1e-4 and math.abs(vel) < 1e-4 then
-			s[2] = goal
-			s[3] = 0
-			s[6] = 0 -- sleep
+			buffer.writef32(buf, off + 4, goal)
+			buffer.writef32(buf, off + 8, 0)
+			buffer.writeu32(buf, off + 20, 0) -- asleep
 			local n = activeSpringCount
 			if i ~= n then
-				local moved = activeSprings[n]
-				activeSprings[i] = moved
-				moved[6] = i
+				local movedId = activeSpringIds[n]
+				activeSpringIds[i] = movedId
+				buffer.writeu32(buf, (movedId - 1) * SPRING_STRIDE + 20, i)
 			end
-			activeSprings[n] = nil
+			activeSpringIds[n] = nil :: any
 			activeSpringCount = n - 1
 		else
-			s[2] = cur
-			s[3] = vel
+			buffer.writef32(buf, off + 4, cur)
+			buffer.writef32(buf, off + 8, vel)
 		end
 	end
 
@@ -170,34 +195,62 @@ local function stepSprings(dt: number)
 	end
 end
 
-local function wakeSpring(s: any)
-	if s[6] == 0 then
+local function wakeSpring(sid: number)
+	local off = (sid - 1) * SPRING_STRIDE
+	if buffer.readu32(springBuf, off + 20) == 0 then
 		activeSpringCount += 1
-		s[6] = activeSpringCount
-		activeSprings[activeSpringCount] = s
+		buffer.writeu32(springBuf, off + 20, activeSpringCount)
+		activeSpringIds[activeSpringCount] = sid
 		if springHeartbeat == nil then
 			springHeartbeat = RunService.Heartbeat:Connect(stepSprings)
 		end
 	end
 end
 
-local function sleepSpring(s: any)
-	local idx = s[6]
+local function sleepSpring(sid: number)
+	local off = (sid - 1) * SPRING_STRIDE
+	local idx = buffer.readu32(springBuf, off + 20)
 	if idx ~= 0 then
-		s[6] = 0
+		buffer.writeu32(springBuf, off + 20, 0)
 		local n = activeSpringCount
 		if idx ~= n then
-			local moved = activeSprings[n]
-			activeSprings[idx] = moved
-			moved[6] = idx
+			local movedId = activeSpringIds[n]
+			activeSpringIds[idx] = movedId
+			buffer.writeu32(springBuf, (movedId - 1) * SPRING_STRIDE + 20, idx)
 		end
-		activeSprings[n] = nil
+		activeSpringIds[n] = nil :: any
 		activeSpringCount = n - 1
 		if activeSpringCount == 0 and springHeartbeat ~= nil then
 			springHeartbeat:Disconnect()
 			springHeartbeat = nil
 		end
 	end
+end
+
+local function allocSpring(initialValue: number, stiffness: number, damping: number): number
+	local sid: number
+	if freeSpringHead ~= 0 then
+		sid = freeSpringHead
+		freeSpringHead = buffer.readu32(springBuf, (sid - 1) * SPRING_STRIDE + 20)
+	else
+		springTop += 1
+		sid = springTop
+		growSpringBuf(sid)
+	end
+	local off = (sid - 1) * SPRING_STRIDE
+	buffer.writef32(springBuf, off, initialValue)
+	buffer.writef32(springBuf, off + 4, initialValue)
+	buffer.writef32(springBuf, off + 8, 0)
+	buffer.writef32(springBuf, off + 12, stiffness)
+	buffer.writef32(springBuf, off + 16, damping)
+	buffer.writeu32(springBuf, off + 20, 0)
+	return sid
+end
+
+local function freeSpring(sid: number)
+	sleepSpring(sid)
+	buffer.writeu32(springBuf, (sid - 1) * SPRING_STRIDE + 20, freeSpringHead)
+	freeSpringHead = sid
 end
 
 -- === SHARED HELPERS ===
@@ -430,24 +483,31 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	end
 
 	function scope:useSpring(initialValue: number, stiffness: number?, damping: number?)
-		-- [1]=goal, [2]=current, [3]=vel, [4]=stiffness, [5]=damping, [6]=poolIndex (0=asleep)
-		local s = { initialValue, initialValue, 0, stiffness or 180, damping or 26, 0 }
+		local sid = allocSpring(initialValue, stiffness or 180, damping or 26)
+		local alive = true
 		addCleanup(function()
-			sleepSpring(s)
+			if alive then
+				alive = false
+				freeSpring(sid)
+			end
 		end)
 		return {
 			set = function(v: number)
-				s[1] = v
-				wakeSpring(s)
+				if not alive then return end
+				buffer.writef32(springBuf, (sid - 1) * SPRING_STRIDE, v)
+				wakeSpring(sid)
 			end,
 			get = function(): number
-				return s[2]
+				if not alive then return initialValue end
+				return buffer.readf32(springBuf, (sid - 1) * SPRING_STRIDE + 4)
 			end,
 			immediate = function(v: number)
-				s[1] = v
-				s[2] = v
-				s[3] = 0
-				sleepSpring(s)
+				if not alive then return end
+				local off = (sid - 1) * SPRING_STRIDE
+				buffer.writef32(springBuf, off, v)
+				buffer.writef32(springBuf, off + 4, v)
+				buffer.writef32(springBuf, off + 8, 0)
+				sleepSpring(sid)
 			end,
 		}
 	end

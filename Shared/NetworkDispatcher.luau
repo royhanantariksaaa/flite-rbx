@@ -135,11 +135,11 @@ local function getDispatchMeta(config: any)
 		returnSerializer = BufferCodec.compileSerializer(returnSchemas)
 	end
 
-	meta = {
-		argsDeserializer = argsDeserializer,
-		returnSerializer = returnSerializer,
-		hasReturnValidation = RequestValidator.hasReturnValidation(key),
-	}
+	-- Array-only dispatch meta: [1]=argsDeserializer, [2]=returnSerializer, [3]=hasReturnValidation (GETTABLEN)
+	meta = table.create(3)
+	meta[1] = argsDeserializer
+	meta[2] = returnSerializer
+	meta[3] = RequestValidator.hasReturnValidation(key)
 	DISPATCH_META_CACHE[key] = meta
 	return meta
 end
@@ -193,7 +193,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		end
 
 		local args: any
-		local deserializer = dispatchMeta.argsDeserializer
+		local deserializer = dispatchMeta[1]
 		if deserializer ~= false then
 			local first = select(1, ...)
 			if type(first) == "buffer" then
@@ -298,7 +298,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			)
 		end
 
-		if dispatchMeta.hasReturnValidation then
+		if dispatchMeta[3] then
 			if not RequestValidator.validateReturns(unitName, methodName, config, table.unpack(results, 2, results.n)) then
 				return nil, FrameworkError.new(
 					FrameworkError.Codes.ValidationError,
@@ -312,7 +312,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			return nil, activeErrAfter
 		end
 
-		local returnSerializer = dispatchMeta.returnSerializer
+		local returnSerializer = dispatchMeta[2]
 		if returnSerializer ~= false then
 			local serOk, buf, inst = pcall(returnSerializer, table.unpack(results, 2, results.n))
 			if serOk then
