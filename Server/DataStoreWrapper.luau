@@ -223,9 +223,10 @@ function DataStoreWrapper.createStore(opts: {
 	Scope: string?,
 	Schema: { Initial: any, Migrations: { (any) -> any } },
 	FlushInterval: number?,
+	UseMock: boolean?,
 }): Store
 	local store: Store = {
-		Source = getDataStore(opts.Name, opts.Scope),
+		Source = if opts.UseMock then getMockDataStore(opts.Name, opts.Scope) else getDataStore(opts.Name, opts.Scope),
 		Schema = opts.Schema,
 		_sessions = {},
 		_flushInterval = opts.FlushInterval or 60,

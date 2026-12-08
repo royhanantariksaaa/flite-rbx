@@ -152,13 +152,20 @@ function ComputedState:observe(key: any?, callback: ((any, any) -> ())?)
 	end
 	local cb = callback :: (any, any) -> ()
 	local lastValue = self:get(key)
-	task.defer(cb, lastValue, nil)
+	local hasLiveUpdate = false
+	local alive = true
+	task.defer(function()
+		if alive and not hasLiveUpdate then
+			cb(lastValue, nil)
+		end
+	end)
 
 	local sig = self:_getSignal()
 	local connection = sig:connect(function(_: any, _: any, changedKey: any)
 		if changedKey == nil or changedKey == key then
 			local currentValue = self:get(key)
 			if currentValue ~= lastValue then
+				hasLiveUpdate = true
 				local prev = lastValue
 				lastValue = currentValue
 				cb(currentValue, prev)
@@ -167,6 +174,7 @@ function ComputedState:observe(key: any?, callback: ((any, any) -> ())?)
 	end)
 
 	return function()
+		alive = false
 		connection:disconnect()
 	end
 end
