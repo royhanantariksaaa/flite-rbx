@@ -30,7 +30,7 @@ local function evaluatePolicy(policy: any, context: any): (boolean, string?)
 		if not ok then
 			return false, `permission function errored: {result}`
 		end
-		if result == false then
+		if result ~= true then
 			return false, reason or "permission function denied"
 		end
 		return true, nil
@@ -159,7 +159,7 @@ function PermissionPolicy.custom(fn: (any) -> (boolean, string?))
 		if not ok then
 			return false, `custom permission errored: {result}`
 		end
-		return result ~= false, reason
+		return result == true, reason
 	end)
 end
 

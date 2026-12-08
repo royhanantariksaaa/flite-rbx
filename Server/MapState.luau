@@ -204,6 +204,7 @@ end
 function MapState:setDefault(value: any)
 	local oldValue = self[F_DEFAULT]
 	self[F_DEFAULT] = value
+	self._default = value
 	local dispatcher = self[F_DISPATCHER]
 	local h = self[F_HEADER]
 
@@ -235,6 +236,10 @@ function MapState:set(key: any, value: any)
 	local idx0 = PLAYER_SLOTS[key]
 	if idx0 == nil and isPlayer(key) then
 		idx0 = PlayerSlotRegistry.register(key)
+		if idx0 == nil then
+			-- Departed player: ignore late async write to avoid leaking into custom keys
+			return
+		end
 	end
 
 	local dispatcher = self[F_DISPATCHER]

@@ -27,7 +27,7 @@ local PROMISE_REQ_ID: { [any]: number } = setmetatable({} :: any, { __mode = "k"
 -- stay 100% array-only (0 hash nodes, 0 per-RPC closures, 0 pcall wrappers).
 if (Promise :: any).onProgress == nil then
 	(Promise :: any).onProgress = function(self: any, callback: (any) -> ())
-		if type(callback) == "function" then
+		if type(callback) == "function" and self:getStatus() == "Started" then
 			local reqId = PROMISE_REQ_ID[self]
 			if reqId ~= nil then
 				local observers = STREAM_PROGRESS_OBSERVERS[reqId]

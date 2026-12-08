@@ -64,7 +64,10 @@ local function rollbackSnapshots(rollbacks: { any }?, setRollingBack: (boolean) 
 		local snapshot = rollbacks[i]
 		local writeValue = writeStateValue(snapshot.state)
 		if writeValue then
-			writeValue(snapshot.original)
+			local ok, err = pcall(writeValue, snapshot.original)
+			if not ok then
+				warn("[Flite.ClientDomainProxy] Rollback setter failed:", err)
+			end
 		end
 	end
 	setRollingBack(false)

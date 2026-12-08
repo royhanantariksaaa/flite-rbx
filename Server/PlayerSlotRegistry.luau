@@ -32,10 +32,14 @@ function PlayerSlotRegistry.count(): number
 	return playerCount
 end
 
-function PlayerSlotRegistry.register(player: Player): number
+function PlayerSlotRegistry.register(player: Player): number?
 	local existing = PLAYER_SLOTS[player]
 	if existing ~= nil then
 		return existing
+	end
+	-- Reject departed players so late async writes cannot permanently leak slots
+	if player.Parent ~= Players then
+		return nil
 	end
 	local idx0 = playerCount
 	playerCount = idx0 + 1

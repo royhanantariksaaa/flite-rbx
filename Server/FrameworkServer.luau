@@ -388,6 +388,20 @@ function FrameworkServer.start(services: any, domains: any, options: StartOption
 				end
 			end
 		end
+		-- Run registered service cleanup callbacks (including PersistentBridge onPlayerSessionEnd + flushes)
+		for _, service in sortedServices do
+			if type(service._cleanupCallbacks) == "table" then
+				for _, cleanup in service._cleanupCallbacks do
+					if type(cleanup) == "function" then
+						local ok, err = pcall(cleanup)
+						if not ok then
+							warn(`[Framework] Shutdown cleanup failed for {service.Name}: {err}`)
+						end
+					end
+				end
+				table.clear(service._cleanupCallbacks)
+			end
+		end
 	end)
 
 	print("[Framework] All services started")

@@ -212,15 +212,38 @@ function ServiceBuilder.build(
 	@return (Player) -> boolean
 ]=]
 	function context:useRateLimit(key: string, limit: number, windowMs: number)
-		local calls = {}
+		local calls: { [number]: { number } } = {}
+		local removeConn = Players.PlayerRemoving:Connect(function(plr)
+			calls[plr.UserId] = nil
+		end)
+		addCleanup(function()
+			removeConn:Disconnect()
+			table.clear(calls)
+		end)
 		return function(player: Player): boolean
 			local now = os.clock() * 1000
-			calls[player.UserId] = calls[player.UserId] or {}
-			table.clear(calls[player.UserId]:filter(function(t) return now - t < windowMs end))
-			if #calls[player.UserId] >= limit then
+			local userId = player.UserId
+			local list = calls[userId]
+			if list == nil then
+				list = {}
+				calls[userId] = list
+			end
+			-- Prune expired timestamps in-place
+			local writeIdx = 0
+			for i = 1, #list do
+				local ts = list[i]
+				if now - ts < windowMs then
+					writeIdx += 1
+					list[writeIdx] = ts
+				end
+			end
+			for i = writeIdx + 1, #list do
+				list[i] = nil
+			end
+			if writeIdx >= limit then
 				return false
 			end
-			table.insert(calls[player.UserId], now)
+			list[writeIdx + 1] = now
 			return true
 		end
 	end

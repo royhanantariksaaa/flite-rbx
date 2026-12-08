@@ -294,13 +294,19 @@ end
 	@return { [string]: any }
 ]=]
 function DataStoreWrapper.startSession(store: Store, key: string): { [string]: any }
-	if store._sessions[key] then
-		return store._sessions[key].data
+	local existing = store._sessions[key]
+	if existing and not existing.closing then
+		return existing.data
 	end
 
-	local session = {
+	local session: any = {
 		data = nil,
 		dirty = false,
+		dirtyVersion = 0,
+		loadFailed = false,
+		flushing = false,
+		closing = false,
+		flushEvent = nil,
 		originalData = nil,
 		observers = {},
 	}
@@ -308,17 +314,24 @@ function DataStoreWrapper.startSession(store: Store, key: string): { [string]: a
 	-- Read from DataStore
 	local success, record = dsGetAsync(store.Source, key)
 
-	if success and record ~= nil then
+	if not success then
+		-- Read failed during outage: serve defaults read-only so we NEVER wipe real saved data
+		session.loadFailed = true
+		session.data = deepClone(store.Schema.Initial)
+		warn(`[Flite.DataStoreWrapper] Load failed for "{key}"; session opened in read-only fallback mode to prevent data wipe`)
+	elseif record ~= nil then
 		local version = record._version or 0
 		local migrated = migrateData(store.Schema, record.data or record, version)
 		if migrated ~= nil then
 			session.data = migrated
 		else
-			-- Migration failed, fall back to initial
+			-- Migration failed: serve defaults read-only so we NEVER overwrite unmigrated data
+			session.loadFailed = true
 			session.data = deepClone(store.Schema.Initial)
+			warn(`[Flite.DataStoreWrapper] Migration failed for "{key}"; session opened in read-only fallback mode to prevent data wipe`)
 		end
 	else
-		-- No data yet, use initial
+		-- Truly new player / no data yet
 		session.data = deepClone(store.Schema.Initial)
 	end
 
@@ -366,6 +379,7 @@ function DataStoreWrapper.update(store: Store, key: string, transformFn: (any) -
 
 	session.data = newData
 	session.dirty = true
+	session.dirtyVersion += 1
 
 	-- Notify observers
 	for _, observer in session.observers do
@@ -413,13 +427,31 @@ function DataStoreWrapper.flush(store: Store, key: string): boolean
 		return true
 	end
 
+	if session.loadFailed then
+		-- Refuse to overwrite real DataStore records with fallback defaults
+		return false
+	end
+
+	-- Serialize concurrent flushes for the same session
+	while session.flushing do
+		local ev = session.flushEvent
+		if not ev then
+			ev = Instance.new("BindableEvent")
+			session.flushEvent = ev
+		end
+		ev.Event:Wait()
+	end
+
 	if not session.dirty then
 		return true
 	end
 
+	session.flushing = true
+	local targetVersion = session.dirtyVersion
+	local dataSnapshot = deepClone(session.data)
 	local dataToSave = {
 		_version = #store.Schema.Migrations,
-		data = session.data,
+		data = dataSnapshot,
 	}
 
 	local success = dsUpdateAsync(store.Source, key, function()
@@ -427,8 +459,18 @@ function DataStoreWrapper.flush(store: Store, key: string): boolean
 	end)
 
 	if success then
-		session.dirty = false
-		session.originalData = deepClone(session.data)
+		if session.dirtyVersion == targetVersion then
+			session.dirty = false
+		end
+		session.originalData = dataSnapshot
+	end
+
+	session.flushing = false
+	local ev = session.flushEvent
+	if ev then
+		session.flushEvent = nil
+		ev:Fire()
+		ev:Destroy()
 	end
 
 	return success
@@ -442,18 +484,24 @@ end
 ]=]
 function DataStoreWrapper.stopSession(store: Store, key: string)
 	local session = store._sessions[key]
-	if not session then
+	if not session or session.closing then
 		return
 	end
+	session.closing = true
 
-	-- Flush if dirty
-	if session.dirty then
+	-- Flush if dirty (re-check in case an update arrived during an in-flight flush)
+	if session.dirty and not session.loadFailed then
 		DataStoreWrapper.flush(store, key)
+		if session.dirty and not session.loadFailed then
+			DataStoreWrapper.flush(store, key)
+		end
 	end
 
-	-- Clear session
+	-- Clear session only if it hasn't been replaced by a rapid rejoin
 	session.observers = {}
-	store._sessions[key] = nil
+	if store._sessions[key] == session then
+		store._sessions[key] = nil
+	end
 end
 
 return DataStoreWrapper

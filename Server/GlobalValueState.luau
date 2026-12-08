@@ -63,15 +63,24 @@ function GlobalValueState.new(
 	self._map = MemoryStoreService:GetSortedMap("Framework_GlobalValues")
 	
 	self._localSignal = Signal.new()
-	
-	-- 1. Initialize value
-	self:_initialize()
-	
-	-- 2. Subscribe to fast cross-server updates
-	self._subscription = MessagingService:SubscribeAsync(self._name, function(message)
-		local newValue = message.Data
-		self:_applyValue(newValue)
+	self._hasLiveUpdate = false
+
+	-- 1. Subscribe to fast cross-server updates first (guarded against MessagingService outages)
+	local subOk, subOrErr = pcall(function()
+		return MessagingService:SubscribeAsync(self._name, function(message)
+			self._hasLiveUpdate = true
+			local newValue = message.Data
+			self:_applyValue(newValue)
+		end)
 	end)
+	if subOk then
+		self._subscription = subOrErr
+	else
+		warn(`[GlobalValueState] SubscribeAsync failed for "{self._name}": {subOrErr}`)
+	end
+
+	-- 2. Initialize value from MemoryStore (only if no live update arrived first)
+	self:_initialize()
 	
 	return self
 end
@@ -102,7 +111,7 @@ function GlobalValueState:_initialize()
 			return self._map:GetAsync(self._name)
 		end)
 		
-		if success and result ~= nil then
+		if success and result ~= nil and not self._hasLiveUpdate then
 			-- It exists on the backend already!
 			self:_applyValue(result)
 		end

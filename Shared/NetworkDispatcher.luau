@@ -236,7 +236,10 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	)
 		local timeoutMs: number? = nil
 		if metadata ~= nil and type(metadata.timeoutMs) == "number" then
-			timeoutMs = math.clamp(metadata.timeoutMs, 1, 120000)
+			local rawTimeout = metadata.timeoutMs
+			if rawTimeout == rawTimeout and rawTimeout ~= math.huge and rawTimeout ~= -math.huge then
+				timeoutMs = math.clamp(rawTimeout, 1, 120000)
+			end
 		end
 
 		local requestContext = setmetatable({
@@ -280,8 +283,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			warn(`[Framework] Server Error in {kindLabel} {unitName}.{methodName} invoked by {player.Name}: {results[2]}`)
 			return nil, FrameworkError.new(
 				FrameworkError.Codes.ServerError,
-				`{kindLabel} {unitName}.{methodName} failed`,
-				{ raw = results[2] }
+				`{kindLabel} {unitName}.{methodName} failed`
 			)
 		end
 
@@ -367,6 +369,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 				local cached = SIGNAL_CONFIG_CACHE[sigObj]
 				if cached == nil then
 					cached = {
+						allow = rawConfig.allow,
+						contract = rawConfig.contract,
 						rateLimit = rawConfig.rateLimit,
 						onSpam = rawConfig.onSpam,
 						middleware = rawConfig.middleware,
@@ -423,11 +427,22 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			local trueDomainName = string.sub(serviceName, 1, -8)
 			local domain = domains[trueDomainName]
 			if domain then
+				local config = domain._exposedMethods and domain._exposedMethods[methodName]
+				if not config then
+					warn(`[Framework] Client attempted to invoke unexposed domain method '{methodName}' on {trueDomainName}`)
+					return nil, FrameworkError.new(
+						FrameworkError.Codes.PermissionDenied,
+						`Method "{methodName}" is not exposed on Domain "{trueDomainName}"`
+					)
+				end
 				local fn = domain[methodName]
 				if type(fn) == "function" then
-					local config = domain._exposedMethods[methodName] or EMPTY_CONFIG
 					return invokeUnitMethod(true, domain, trueDomainName, methodName, config, fn, player, metadata, tokenId, ...)
 				end
+				return nil, FrameworkError.new(
+					FrameworkError.Codes.MethodNotFound,
+					`Method "{methodName}" is not implemented on Domain "{trueDomainName}"`
+				)
 			end
 			return nil, FrameworkError.new(FrameworkError.Codes.DomainNotFound, `Domain "{trueDomainName}" not found`)
 		end

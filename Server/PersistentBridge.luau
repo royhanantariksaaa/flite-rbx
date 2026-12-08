@@ -82,6 +82,9 @@ function PersistentBridge.wire(
 
 					-- Observe future state changes and write them back to the session for auto-saving
 					local function writeBack(newVal)
+						if not alive or DataStoreWrapper.getSessionData(store, key) == nil then
+							return
+						end
 						DataStoreWrapper.update(store, key, function(currentData)
 							currentData[fieldName] = newVal
 							return currentData

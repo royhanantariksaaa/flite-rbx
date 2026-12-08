@@ -43,6 +43,7 @@ local V_OPT_TYPE = 4
 local V_INVALID = 5
 
 local COMPILED_PLANS: { [any]: any } = setmetatable({} :: any, { __mode = "k" })
+local SVC_MIDDLEWARE_CACHE: { [any]: { len: number, entries: { any }? } } = setmetatable({} :: any, { __mode = "k" })
 local EMPTY_CONFIG = {}
 
 local function checkRateLimit(player: Player, key: any, interval: number, onSpam: ((Player) -> ())?): boolean
@@ -343,6 +344,7 @@ local function compilePlan(config: any)
 
 	local rateLimit = if type(config.rateLimit) == "number" then config.rateLimit else nil
 	local onSpam = if type(config.onSpam) == "function" then config.onSpam else nil
+	local validationArgs = getValidationArgs(config)
 
 	return {
 		rateLimit = rateLimit,
@@ -350,7 +352,8 @@ local function compilePlan(config: any)
 		allow = allow,
 		allowMode = allowMode,
 		denyReason = denyReason,
-		validateArgs = compileArgListValidator(getValidationArgs(config), "arg"),
+		maxArgs = if type(validationArgs) == "table" then #validationArgs else nil,
+		validateArgs = compileArgListValidator(validationArgs, "arg"),
 		validateReturns = compileArgListValidator(getValidationReturns(config), "return"),
 		middleware = compileMiddlewareEntries(config.middleware),
 	}
@@ -407,10 +410,7 @@ local function runCompiledMiddlewareList(entries: { any }, ctx: any, args: any, 
 				end
 				local _ = nextCalled
 			else
-				local legacyOk, legacyReason = runLegacyMiddleware(entry, ctx.player, ctx.entryName, args)
-				if not legacyOk then
-					return false, legacyReason or "rejected by legacy middleware"
-				end
+				return false, `middleware error: {result}`
 			end
 		else
 			return false, `unsupported middleware entry type: {type(entry)}`
@@ -512,6 +512,14 @@ function RequestValidator.validatePacked(
 	local plan = getPlan(config)
 
 	-- 3. Compiled Argument Validation
+	local maxArgs = plan.maxArgs
+	if maxArgs ~= nil and args.n > maxArgs then
+		return false, FrameworkError.new(
+			FrameworkError.Codes.ValidationError,
+			`{serviceName}.{entryName}: expected at most {maxArgs} arguments, got {args.n}`
+		)
+	end
+
 	local validateArgs = plan.validateArgs
 	if validateArgs ~= nil then
 		local ok, err = validateArgs(args)
@@ -540,7 +548,15 @@ function RequestValidator.validatePacked(
 			metadata = metadata,
 		}
 		if svcMiddleware ~= nil then
-			local compiledSvc = compileMiddlewareEntries(svcMiddleware)
+			local cached = SVC_MIDDLEWARE_CACHE[svcMiddleware]
+			local svcLen = #svcMiddleware
+			local compiledSvc: { any }?
+			if cached ~= nil and cached.len == svcLen then
+				compiledSvc = cached.entries
+			else
+				compiledSvc = compileMiddlewareEntries(svcMiddleware)
+				SVC_MIDDLEWARE_CACHE[svcMiddleware] = { len = svcLen, entries = compiledSvc }
+			end
 			if compiledSvc ~= nil then
 				local ok, reason = runCompiledMiddlewareList(compiledSvc, ctx, args, svcMiddleware)
 				if not ok then

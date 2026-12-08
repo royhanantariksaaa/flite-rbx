@@ -87,8 +87,11 @@ local function getOrCreateTagHub(tag: string): TagHub
 			return
 		end
 		instances[inst] = true
-		for i = 1, #listeners do
-			spawnPooled(listeners[i], inst, true)
+		for i = #listeners, 1, -1 do
+			local listener = listeners[i]
+			if listener ~= nil then
+				spawnPooled(listener, inst, true)
+			end
 		end
 	end)
 
@@ -97,8 +100,11 @@ local function getOrCreateTagHub(tag: string): TagHub
 			return
 		end
 		instances[inst] = nil
-		for i = 1, #listeners do
-			spawnPooled(listeners[i], inst, false)
+		for i = #listeners, 1, -1 do
+			local listener = listeners[i]
+			if listener ~= nil then
+				spawnPooled(listener, inst, false)
+			end
 		end
 	end)
 
@@ -430,9 +436,17 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		}
 	end
 
-	function scope:useCache(ttlMs: number, resolver: (...any) -> any)
+	function scope:useCache(ttlMs: number, resolver: (...any) -> any, maxEntries: number?)
 		local cache: { [any]: { value: any, expiresAt: number } } = {}
 		local ttlSec = ttlMs / 1000
+		local limit = maxEntries or 512
+		local size = 0
+
+		addCleanup(function()
+			table.clear(cache)
+			size = 0
+		end)
+
 		return function(...)
 			local key = buildSafeCacheKey(select("#", ...), ...)
 			local now = os.clock()
@@ -442,8 +456,25 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 					return entry.value
 				end
 				cache[key] = nil
+				size -= 1
+			end
+			-- Evict expired entries when hitting cap to prevent unbounded memory growth
+			if size >= limit then
+				for k, v in cache do
+					if now >= v.expiresAt then
+						cache[k] = nil
+						size -= 1
+					end
+				end
+				if size >= limit then
+					table.clear(cache)
+					size = 0
+				end
 			end
 			local value = resolver(...)
+			if cache[key] == nil then
+				size += 1
+			end
 			cache[key] = { value = value, expiresAt = now + ttlSec }
 			return value
 		end
@@ -514,12 +545,14 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 			end)
 		end
 
-		return function(cframe: CFrame, direction: Vector3, maxDistance: number?): RaycastResult?
-			if typeof(shape) == "Instance" and shape:IsA("BasePart") then
+		local isPart = typeof(shape) == "Instance" and shape:IsA("BasePart")
+		if isPart then
+			return function(_cframe: CFrame, direction: Vector3, maxDistance: number?): RaycastResult?
 				return workspace:Shapecast(shape, direction.Unit * (maxDistance or 1000), rp)
-			else
-				return workspace:Spherecast(cframe.Position, shape, direction.Unit * (maxDistance or 1000), rp)
 			end
+		end
+		return function(cframe: CFrame, direction: Vector3, maxDistance: number?): RaycastResult?
+			return workspace:Spherecast(cframe.Position, shape, direction.Unit * (maxDistance or 1000), rp)
 		end
 	end
 
@@ -596,16 +629,22 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 				local part = parts[i]
 				currentHits[part] = true
 				if not lastHits[part] then
-					for j = 1, #callbacks do
-						spawnPooled(callbacks[j], part, true)
+					for j = #callbacks, 1, -1 do
+						local cb = callbacks[j]
+						if cb ~= nil then
+							spawnPooled(cb, part, true)
+						end
 					end
 				end
 			end
 
 			for part in lastHits do
 				if not currentHits[part] then
-					for j = 1, #callbacks do
-						spawnPooled(callbacks[j], part, false)
+					for j = #callbacks, 1, -1 do
+						local cb = callbacks[j]
+						if cb ~= nil then
+							spawnPooled(cb, part, false)
+						end
 					end
 				end
 			end
@@ -678,11 +717,17 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useTagged(tag: string, onAdded: (Instance) -> any, onRemoved: ((Instance) -> ())?)
 		local hub = getOrCreateTagHub(tag)
 		local perInstanceCleanups: { [Instance]: () -> () }? = nil
+		local alive = true
 
 		local function listener(inst: Instance, isTagged: boolean)
 			if isTagged then
 				local cleanup = onAdded(inst)
 				if type(cleanup) == "function" then
+					if not alive or not hub.instances[inst] then
+						-- Instance was untagged or scope destroyed while onAdded yielded
+						cleanup()
+						return
+					end
 					if perInstanceCleanups == nil then
 						perInstanceCleanups = {}
 					end
@@ -708,6 +753,7 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 		end
 
 		addCleanup(function()
+			alive = false
 			releaseTagListener(hub, listener)
 			if perInstanceCleanups ~= nil then
 				for _, cleanup in perInstanceCleanups do

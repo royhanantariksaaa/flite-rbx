@@ -25,10 +25,14 @@ end
 -- PRIMITIVES
 -- ============================================================================
 
+local function isFinite(n: number): boolean
+	return n == n and n ~= math.huge and n ~= -math.huge
+end
+
 t.number = {
 	name = "number",
 	_def = "number",
-	validate = function(v) return type(v) == "number" end,
+	validate = function(v) return type(v) == "number" and isFinite(v) end,
 	getSize = fixedSize(8), -- f64
 	pack = function(b, c, v) buffer.writef64(b, c, v); return c + 8 end,
 	unpack = function(b, c) return buffer.readf64(b, c), c + 8 end,
@@ -115,7 +119,7 @@ t.uint32 = {
 t.f32 = {
 	name = "f32",
 	_def = "f32",
-	validate = function(v) return type(v) == "number" end,
+	validate = function(v) return type(v) == "number" and isFinite(v) end,
 	getSize = fixedSize(4),
 	pack = function(b, c, v) buffer.writef32(b, c, v); return c + 4 end,
 	unpack = function(b, c) return buffer.readf32(b, c), c + 4 end,
@@ -128,7 +132,9 @@ t.f32 = {
 t.Vector3 = {
 	name = "Vector3",
 	_def = "Vector3",
-	validate = function(v) return typeof(v) == "Vector3" end,
+	validate = function(v)
+		return typeof(v) == "Vector3" and isFinite(v.X) and isFinite(v.Y) and isFinite(v.Z)
+	end,
 	getSize = fixedSize(12), -- 3x f32
 	pack = function(b, c, v)
 		buffer.writef32(b, c, v.X)
@@ -148,7 +154,9 @@ t.Vector3 = {
 t.Vector2 = {
 	name = "Vector2",
 	_def = "Vector2",
-	validate = function(v) return typeof(v) == "Vector2" end,
+	validate = function(v)
+		return typeof(v) == "Vector2" and isFinite(v.X) and isFinite(v.Y)
+	end,
 	getSize = fixedSize(8), -- 2x f32
 	pack = function(b, c, v)
 		buffer.writef32(b, c, v.X)
@@ -186,7 +194,9 @@ t.Color3 = {
 t.CFrame = {
 	name = "CFrame",
 	_def = "CFrame",
-	validate = function(v) return typeof(v) == "CFrame" end,
+	validate = function(v)
+		return typeof(v) == "CFrame" and isFinite(v.X) and isFinite(v.Y) and isFinite(v.Z)
+	end,
 	getSize = fixedSize(24), -- Pos(12) + EulerAngles(12)
 	pack = function(b, c, v)
 		buffer.writef32(b, c, v.X)
@@ -302,11 +312,18 @@ function t.array(elementSchema)
 		name = elementSchema.name and ("array_" .. elementSchema.name) or "array",
 		_def = { type = "array", inner = elementSchema._def },
 		validate = function(v)
-			if type(v) ~= "table" or #v > 65535 then return false end
-			for i, val in ipairs(v) do
+			if type(v) ~= "table" then return false end
+			local n = #v
+			if n > 65535 then return false end
+			local count = 0
+			for k, val in pairs(v) do
+				if type(k) ~= "number" or k < 1 or k > n or k % 1 ~= 0 then
+					return false
+				end
 				if not elementSchema.validate(val) then return false end
+				count += 1
 			end
-			return true
+			return count == n
 		end,
 		getSize = function(v)
 			local total = 2 -- u16 length
@@ -331,6 +348,9 @@ function t.array(elementSchema)
 		unpack = function(b, c, inst_array)
 			local len = buffer.readu16(b, c)
 			c += 2
+			if len > buffer.len(b) - c then
+				error("t.array.unpack: declared length exceeds remaining buffer bytes")
+			end
 			local result = table.create(len)
 			for i = 1, len do
 				local val, nextCur = elementSchema.unpack(b, c, inst_array)

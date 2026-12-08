@@ -237,40 +237,52 @@ end
 ]=]
 function DataStoreInbox.processasync(controller: InboxController, _storeName: string, key: string)
 	if controller.Processing[key] then
+		controller._recheck = controller._recheck or {}
+		controller._recheck[key] = true
 		return
 	end
 	controller.Processing[key] = true
 
 	local dsKey = inboxKey(key)
-	local success, record = dsGetAsync(controller.Source, dsKey)
+	repeat
+		if controller._recheck then
+			controller._recheck[key] = nil
+		end
 
-	if success and record and record.messages then
-		for id, envelope in record.messages do
-			local handler = controller.Handlers[envelope.Kind]
+		local success, record = dsGetAsync(controller.Source, dsKey)
+		if success and record and record.messages then
+			local processedIds: { [string]: boolean } = {}
+			local processedCount = 0
 
-			if handler then
-				local ok, err = pcall(function()
-					handler(envelope)
-				end)
-				if ok then
-					-- Remove processed envelope
-					task.defer(function()
-						dsUpdateAsync(controller.Source, dsKey, function(r: InboxRecord?)
-							if r == nil then
-								return nil
-							end
-							r.messages[id] = nil
-							return r
-						end)
-					end)
+			for id, envelope in record.messages do
+				local handler = controller.Handlers[envelope.Kind]
+				if handler then
+					local ok, err = pcall(handler, envelope)
+					if ok then
+						processedIds[id] = true
+						processedCount += 1
+					else
+						warn(`[Flite.DataStoreInbox] Handler error for kind "{envelope.Kind}": {err}`)
+					end
 				else
-					warn(`[Flite.DataStoreInbox] Handler error for kind "{envelope.Kind}": {err}`)
+					warn(`[Flite.DataStoreInbox] No handler registered for kind "{envelope.Kind}", skipping`)
 				end
-			else
-				warn(`[Flite.DataStoreInbox] No handler registered for kind "{envelope.Kind}", skipping`)
+			end
+
+			-- Batch-remove all processed envelopes in a single awaited UpdateAsync before releasing lock
+			if processedCount > 0 then
+				dsUpdateAsync(controller.Source, dsKey, function(r: InboxRecord?)
+					if r == nil or r.messages == nil then
+						return nil
+					end
+					for id in processedIds do
+						r.messages[id] = nil
+					end
+					return r
+				end)
 			end
 		end
-	end
+	until not (controller._recheck and controller._recheck[key])
 
 	controller.Processing[key] = nil
 end
