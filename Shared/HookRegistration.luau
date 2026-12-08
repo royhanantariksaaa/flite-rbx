@@ -297,35 +297,51 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	function scope:useDebounce(fn: (...any) -> (), delayMs: number)
 		local pending: thread? = nil
 		local delaySec = delayMs / 1000
+		local pendingN = 0
+		local pendingA1: any = nil
+		local pendingPacked: any = nil
+		local function fireDebounced()
+			pending = nil
+			local n = pendingN
+			if n == 0 then
+				fn()
+			elseif n == 1 then
+				local a1 = pendingA1
+				pendingA1 = nil
+				fn(a1)
+			else
+				local packed = pendingPacked
+				pendingPacked = nil
+				fn(table.unpack(packed, 1, n))
+			end
+		end
+
 		addCleanup(function()
 			if pending ~= nil then
 				pcall(task.cancel, pending)
 				pending = nil
 			end
+			pendingA1 = nil
+			pendingPacked = nil
 		end)
 		return function(...)
 			if pending ~= nil then
 				pcall(task.cancel, pending)
 			end
 			local n = select("#", ...)
+			pendingN = n
 			if n == 0 then
-				pending = task.delay(delaySec, function()
-					pending = nil
-					fn()
-				end)
+				pendingA1 = nil
+				pendingPacked = nil
 			elseif n == 1 then
-				local a1 = ...
-				pending = task.delay(delaySec, function()
-					pending = nil
-					fn(a1)
-				end)
+				pendingA1 = ...
+				pendingPacked = nil
 			else
-				local args = table.pack(...)
-				pending = task.delay(delaySec, function()
-					pending = nil
-					fn(table.unpack(args, 1, args.n))
-				end)
+				pendingA1 = nil
+				pendingPacked = table.pack(...)
 			end
+			-- 0 closures allocated per debounced call
+			pending = task.delay(delaySec, fireDebounced)
 		end
 	end
 
@@ -437,45 +453,52 @@ function HookRegistration.bind(scope: any, addCleanup: (() -> ()) -> ())
 	end
 
 	function scope:useCache(ttlMs: number, resolver: (...any) -> any, maxEntries: number?)
-		local cache: { [any]: { value: any, expiresAt: number } } = {}
+		-- Parallel maps (0 per-entry struct table allocations)
+		local cacheValues: { [any]: any } = {}
+		local cacheExpires: { [any]: number } = {}
 		local ttlSec = ttlMs / 1000
 		local limit = maxEntries or 512
 		local size = 0
 
 		addCleanup(function()
-			table.clear(cache)
+			table.clear(cacheValues)
+			table.clear(cacheExpires)
 			size = 0
 		end)
 
 		return function(...)
 			local key = buildSafeCacheKey(select("#", ...), ...)
 			local now = os.clock()
-			local entry = cache[key]
-			if entry ~= nil then
-				if now < entry.expiresAt then
-					return entry.value
+			local exp = cacheExpires[key]
+			if exp ~= nil then
+				if now < exp then
+					return cacheValues[key]
 				end
-				cache[key] = nil
+				cacheValues[key] = nil
+				cacheExpires[key] = nil
 				size -= 1
 			end
 			-- Evict expired entries when hitting cap to prevent unbounded memory growth
 			if size >= limit then
-				for k, v in cache do
-					if now >= v.expiresAt then
-						cache[k] = nil
+				for k, vExp in cacheExpires do
+					if now >= vExp then
+						cacheValues[k] = nil
+						cacheExpires[k] = nil
 						size -= 1
 					end
 				end
 				if size >= limit then
-					table.clear(cache)
+					table.clear(cacheValues)
+					table.clear(cacheExpires)
 					size = 0
 				end
 			end
 			local value = resolver(...)
-			if cache[key] == nil then
+			if cacheExpires[key] == nil then
 				size += 1
 			end
-			cache[key] = { value = value, expiresAt = now + ttlSec }
+			cacheValues[key] = value
+			cacheExpires[key] = now + ttlSec
 			return value
 		end
 	end

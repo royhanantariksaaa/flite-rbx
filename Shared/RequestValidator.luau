@@ -380,6 +380,10 @@ local function runLegacyMiddleware(middlewareFn: any, player: Player, entryName:
 	return true, nil
 end
 
+local function NOOP_NEXT(): boolean
+	return true
+end
+
 local function runCompiledMiddlewareList(entries: { any }, ctx: any, args: any, presetKeyBase: any): (boolean, string?)
 	for i = 1, #entries do
 		local entry = entries[i]
@@ -397,18 +401,11 @@ local function runCompiledMiddlewareList(entries: { any }, ctx: any, args: any, 
 				end
 			end
 		elseif type(entry) == "function" then
-			local nextCalled = false
-			local function nextFn()
-				nextCalled = true
-				return true
-			end
-
-			local success, result = pcall(entry, ctx, nextFn)
+			local success, result = pcall(entry, ctx, NOOP_NEXT)
 			if success then
 				if result == false then
 					return false, "rejected by middleware"
 				end
-				local _ = nextCalled
 			else
 				return false, `middleware error: {result}`
 			end

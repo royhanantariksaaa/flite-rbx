@@ -1,3 +1,4 @@
+--!native
 --!optimize 2
 --[=[
 	@module ScopeExtensions
@@ -81,11 +82,23 @@ local function cleanupInputHandlingIfIdle()
 	table.clear(activeButtonBindings)
 end
 
+local GAMEPAD_TYPES: { [Enum.UserInputType]: boolean } = {
+	[Enum.UserInputType.Gamepad1] = true,
+	[Enum.UserInputType.Gamepad2] = true,
+	[Enum.UserInputType.Gamepad3] = true,
+	[Enum.UserInputType.Gamepad4] = true,
+	[Enum.UserInputType.Gamepad5] = true,
+	[Enum.UserInputType.Gamepad6] = true,
+	[Enum.UserInputType.Gamepad7] = true,
+	[Enum.UserInputType.Gamepad8] = true,
+}
+
 local function getBindingTables(input: InputObject)
-	if input.UserInputType == Enum.UserInputType.Keyboard then
+	local inputType = input.UserInputType
+	if inputType == Enum.UserInputType.Keyboard then
 		return keyBindings, activeKeyBindings
 	end
-	if string.find(input.UserInputType.Name, "Gamepad") then
+	if GAMEPAD_TYPES[inputType] then
 		return buttonBindings, activeButtonBindings
 	end
 

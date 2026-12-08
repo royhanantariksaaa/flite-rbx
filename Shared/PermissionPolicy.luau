@@ -172,15 +172,19 @@ end
 function PermissionPolicy.any(...: any)
 	local policies = table.pack(...)
 	return wrapEvaluator(function(context)
-		local reasons = {}
+		local reasons: { string }? = nil
 		for i = 1, policies.n do
 			local ok, reason = evaluatePolicy(policies[i], context)
 			if ok then
 				return true, nil
 			end
-			table.insert(reasons, reason or "denied")
+			if reasons == nil then
+				reasons = { reason or "denied" }
+			else
+				reasons[#reasons + 1] = reason or "denied"
+			end
 		end
-		return false, table.concat(reasons, " | ")
+		return false, if reasons then table.concat(reasons, " | ") else "denied"
 	end)
 end
 

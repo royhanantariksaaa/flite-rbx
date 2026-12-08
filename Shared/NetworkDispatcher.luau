@@ -450,7 +450,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			end
 		end
 
-		if string.sub(serviceName, -7) == "_Domain" then
+		-- Fast-path byte guard (110 = 'n') avoids string.sub allocation on regular service RPCs
+		if #serviceName > 7 and string.byte(serviceName, #serviceName) == 110 and string.sub(serviceName, -7) == "_Domain" then
 			local trueDomainName = string.sub(serviceName, 1, -8)
 			local domain = domains[trueDomainName]
 			if domain then

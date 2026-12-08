@@ -375,7 +375,7 @@ end
 	@return any -- struct schema
 ]=]
 function t.struct(template)
-	-- Pre-sort keys so serialization is deterministic
+	-- Pre-sort keys and flatten method arrays once at schema creation (0 ipairs, 0 double hash lookups)
 	local keys = {}
 	local defTemplate = {}
 	for key in pairs(template) do
@@ -384,39 +384,51 @@ function t.struct(template)
 	end
 	table.sort(keys)
 
+	local n = #keys
+	local validators = table.create(n)
+	local sizers = table.create(n)
+	local packers = table.create(n)
+	local unpackers = table.create(n)
+	for i = 1, n do
+		local s = template[keys[i]]
+		validators[i] = s.validate
+		sizers[i] = s.getSize
+		packers[i] = s.pack
+		unpackers[i] = s.unpack
+	end
+
 	return {
 		name = "struct",
 		_def = { type = "struct", template = defTemplate },
 		validate = function(v)
 			if type(v) ~= "table" then return false end
-			for _, key in ipairs(keys) do
-				local schema = template[key]
-				if not schema.validate(v[key]) then return false end
+			for i = 1, n do
+				if not validators[i](v[keys[i]]) then return false end
 			end
 			return true
 		end,
 		getSize = function(v)
 			local total = 0
 			if type(v) == "table" then
-				for _, key in ipairs(keys) do
-					total += template[key].getSize(v[key])
+				for i = 1, n do
+					total += sizers[i](v[keys[i]])
 				end
 			end
 			return total
 		end,
 		pack = function(b, c, v, inst_array)
 			if type(v) == "table" then
-				for _, key in ipairs(keys) do
-					c = template[key].pack(b, c, v[key], inst_array)
+				for i = 1, n do
+					c = packers[i](b, c, v[keys[i]], inst_array)
 				end
 			end
 			return c
 		end,
 		unpack = function(b, c, inst_array)
 			local result = {}
-			for _, key in ipairs(keys) do
-				local val, nextCur = template[key].unpack(b, c, inst_array)
-				result[key] = val
+			for i = 1, n do
+				local val, nextCur = unpackers[i](b, c, inst_array)
+				result[keys[i]] = val
 				c = nextCur
 			end
 			return result, c
@@ -623,6 +635,16 @@ end
 	@return any -- bitfield schema
 ]=]
 function t.bitfield(flags)
+	-- Pre-compile parallel flag names + bitmasks (0 pairs(), 0 per-call bit32.lshift)
+	local flagNames = {}
+	local flagMasks = {}
+	local n = 0
+	for flagName, bitIndex in pairs(flags) do
+		n += 1
+		flagNames[n] = flagName
+		flagMasks[n] = bit32.lshift(1, bitIndex)
+	end
+
 	return {
 		name = "bitfield",
 		_def = { type = "bitfield", flags = flags },
@@ -630,9 +652,9 @@ function t.bitfield(flags)
 		getSize = fixedSize(1),
 		pack = function(b, c, v)
 			local bits = 0
-			for flagName, bitIndex in pairs(flags) do
-				if v[flagName] then
-					bits = bit32.bor(bits, bit32.lshift(1, bitIndex))
+			for i = 1, n do
+				if v[flagNames[i]] then
+					bits = bit32.bor(bits, flagMasks[i])
 				end
 			end
 			buffer.writeu8(b, c, bits)
@@ -641,8 +663,8 @@ function t.bitfield(flags)
 		unpack = function(b, c)
 			local bits = buffer.readu8(b, c)
 			local result = {}
-			for flagName, bitIndex in pairs(flags) do
-				result[flagName] = bit32.band(bits, bit32.lshift(1, bitIndex)) ~= 0
+			for i = 1, n do
+				result[flagNames[i]] = bit32.btest(bits, flagMasks[i])
 			end
 			return result, c + 1
 		end,
@@ -660,48 +682,62 @@ end
 function t.quantized_vec3(precision: number, range: number)
 	local intType, bytesComp = getOptimalIntType(range, precision)
 	local size = bytesComp * 3
+	local invPrecision = 1 / precision
+
+	local packFn, unpackFn
+	if intType == "int8" then
+		packFn = function(b, c, v)
+			buffer.writei8(b, c, math.clamp(math.round(v.X * invPrecision), -128, 127))
+			buffer.writei8(b, c + 1, math.clamp(math.round(v.Y * invPrecision), -128, 127))
+			buffer.writei8(b, c + 2, math.clamp(math.round(v.Z * invPrecision), -128, 127))
+			return c + 3
+		end
+		unpackFn = function(b, c)
+			return Vector3.new(
+				buffer.readi8(b, c) * precision,
+				buffer.readi8(b, c + 1) * precision,
+				buffer.readi8(b, c + 2) * precision
+			), c + 3
+		end
+	elseif intType == "int16" then
+		packFn = function(b, c, v)
+			buffer.writei16(b, c, math.clamp(math.round(v.X * invPrecision), -32768, 32767))
+			buffer.writei16(b, c + 2, math.clamp(math.round(v.Y * invPrecision), -32768, 32767))
+			buffer.writei16(b, c + 4, math.clamp(math.round(v.Z * invPrecision), -32768, 32767))
+			return c + 6
+		end
+		unpackFn = function(b, c)
+			return Vector3.new(
+				buffer.readi16(b, c) * precision,
+				buffer.readi16(b, c + 2) * precision,
+				buffer.readi16(b, c + 4) * precision
+			), c + 6
+		end
+	else
+		packFn = function(b, c, v)
+			buffer.writei32(b, c, math.round(v.X * invPrecision))
+			buffer.writei32(b, c + 4, math.round(v.Y * invPrecision))
+			buffer.writei32(b, c + 8, math.round(v.Z * invPrecision))
+			return c + 12
+		end
+		unpackFn = function(b, c)
+			return Vector3.new(
+				buffer.readi32(b, c) * precision,
+				buffer.readi32(b, c + 4) * precision,
+				buffer.readi32(b, c + 8) * precision
+			), c + 12
+		end
+	end
 
 	return {
 		name = "quantized_vec3",
 		_def = { type = "quantized_vec3", precision = precision, range = range },
-		validate = function(v) return typeof(v) == "Vector3" end,
+		validate = function(v)
+			return typeof(v) == "Vector3" and isFinite(v.X) and isFinite(v.Y) and isFinite(v.Z)
+		end,
 		getSize = fixedSize(size),
-		pack = function(b, c, v)
-			local x = math.round(v.X / precision)
-			local y = math.round(v.Y / precision)
-			local z = math.round(v.Z / precision)
-			if intType == "int8" then
-				buffer.writei8(b, c, math.clamp(x, -128, 127))
-				buffer.writei8(b, c + 1, math.clamp(y, -128, 127))
-				buffer.writei8(b, c + 2, math.clamp(z, -128, 127))
-			elseif intType == "int16" then
-				buffer.writei16(b, c, math.clamp(x, -32768, 32767))
-				buffer.writei16(b, c + 2, math.clamp(y, -32768, 32767))
-				buffer.writei16(b, c + 4, math.clamp(z, -32768, 32767))
-			else
-				buffer.writei32(b, c, x)
-				buffer.writei32(b, c + 4, y)
-				buffer.writei32(b, c + 8, z)
-			end
-			return c + size
-		end,
-		unpack = function(b, c)
-			local x, y, z
-			if intType == "int8" then
-				x = buffer.readi8(b, c) * precision
-				y = buffer.readi8(b, c + 1) * precision
-				z = buffer.readi8(b, c + 2) * precision
-			elseif intType == "int16" then
-				x = buffer.readi16(b, c) * precision
-				y = buffer.readi16(b, c + 2) * precision
-				z = buffer.readi16(b, c + 4) * precision
-			else
-				x = buffer.readi32(b, c) * precision
-				y = buffer.readi32(b, c + 4) * precision
-				z = buffer.readi32(b, c + 8) * precision
-			end
-			return Vector3.new(x, y, z), c + size
-		end,
+		pack = packFn,
+		unpack = unpackFn,
 	}
 end
 
