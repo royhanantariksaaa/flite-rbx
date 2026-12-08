@@ -54,20 +54,38 @@ function SignalRegistration.bind(context: any, config: any)
 		local globalKey = config.serviceName .. "_" .. nameStr
 		local localSignal = Echo.new()
 
-		local subscription = MessagingService:SubscribeAsync(globalKey, function(message)
-			local payload = message.Data
-			localSignal:fire(table.unpack(payload, 1, payload.n or #payload))
+		local subOk, subscription = pcall(function()
+			return MessagingService:SubscribeAsync(globalKey, function(message)
+				local payload = message.Data
+				if type(payload) == "table" and type(payload.items) == "table" then
+					localSignal:fire(table.unpack(payload.items, 1, payload.n or #payload.items))
+				elseif type(payload) == "table" then
+					localSignal:fire(table.unpack(payload))
+				else
+					localSignal:fire(payload)
+				end
+			end)
 		end)
+		if not subOk then
+			warn(`[Flite.SignalRegistration] useGlobalSignal SubscribeAsync failed for "{globalKey}": {subscription}`)
+			subscription = nil
+		end
 		table.insert(self._cleanupCallbacks, function()
-			subscription:Disconnect()
+			if subscription then
+				subscription:Disconnect()
+			end
 			localSignal:destroy()
 		end)
 
 		local signal = {
 			fire = function(_, ...)
-				local args = table.pack(...)
+				local n = select("#", ...)
+				local items = table.create(n)
+				for i = 1, n do
+					items[i] = select(i, ...)
+				end
 				pcall(function()
-					MessagingService:PublishAsync(globalKey, args)
+					MessagingService:PublishAsync(globalKey, { n = n, items = items })
 				end)
 			end,
 			connect = function(_, fn: (...any) -> ())
@@ -75,7 +93,7 @@ function SignalRegistration.bind(context: any, config: any)
 			end,
 		}
 
-		self._signals[nameStr] = signal
+		-- Server-only cross-server signal: do NOT register in self._signals (not client-replicated)
 		self[nameStr] = signal
 		return signal
 	end

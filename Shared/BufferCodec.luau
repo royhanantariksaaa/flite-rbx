@@ -72,7 +72,6 @@ local FIXED_SIZES: { [string]: number } = {
 	Vector3 = 12,
 	Color3 = 3,
 	CFrame = 24,
-	quantized_vec3 = 6,
 	bitfield = 1,
 }
 
@@ -90,7 +89,7 @@ local function defNeedsInstances(def: any): boolean
 		elseif kind == "optional" or kind == "array" then
 			return defNeedsInstances(def.inner)
 		elseif kind == "map" then
-			return defNeedsInstances(def.key) or defNeedsInstances(def.value)
+			return defNeedsInstances(def.key) or defNeedsInstances(def.val)
 		elseif kind == "struct" and type(def.template) == "table" then
 			for _, subDef in pairs(def.template) do
 				if defNeedsInstances(subDef) then

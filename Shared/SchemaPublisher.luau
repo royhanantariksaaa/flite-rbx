@@ -31,10 +31,13 @@ function SchemaPublisher.extractMethodSchemas(exposedMethods: { [string]: any })
 	local methodSchemas = {}
 
 	for methodName, config in exposedMethods do
-		if type(config) == "table" and type(config.args) == "table" then
+		local rawArgs = if type(config) == "table"
+			then (if type(config.args) == "table" then config.args elseif type(config.contract) == "table" and type(config.contract.args) == "table" then config.contract.args else nil)
+			else nil
+		if rawArgs ~= nil then
 			local schemasFound = {}
 			local hasSchema = false
-			for i, v in ipairs(config.args) do
+			for i, v in ipairs(rawArgs) do
 				if type(v) == "table" and type(v.validate) == "function" and v._def then
 					schemasFound[i] = t.dump(v) or "UnknownSchema"
 					hasSchema = true
@@ -60,10 +63,13 @@ function SchemaPublisher.extractMethodReturnSchemas(exposedMethods: { [string]: 
 	local methodReturnSchemas = {}
 
 	for methodName, config in exposedMethods do
-		if type(config) == "table" and type(config.returns) == "table" then
+		local rawReturns = if type(config) == "table"
+			then (if type(config.returns) == "table" then config.returns elseif type(config.contract) == "table" and type(config.contract.returns) == "table" then config.contract.returns else nil)
+			else nil
+		if rawReturns ~= nil then
 			local schemasFound = {}
 			local hasSchema = false
-			for i, v in ipairs(config.returns) do
+			for i, v in ipairs(rawReturns) do
 				if type(v) == "table" and type(v.validate) == "function" and v._def then
 					schemasFound[i] = t.dump(v) or "UnknownSchema"
 					hasSchema = true

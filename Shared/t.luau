@@ -45,6 +45,9 @@ t.string = {
 	getSize = function(v) return 2 + #v end, -- u16 length + string
 	pack = function(b, c, v)
 		local len = #v
+		if len > 65535 then
+			error("t.string.pack: string exceeds 65535 bytes")
+		end
 		buffer.writeu16(b, c, len)
 		buffer.writestring(b, c + 2, v, len)
 		return c + 2 + len
@@ -354,6 +357,9 @@ function t.array(elementSchema)
 			local result = table.create(len)
 			for i = 1, len do
 				local val, nextCur = elementSchema.unpack(b, c, inst_array)
+				if nextCur <= c then
+					error("t.array.unpack: element schema consumed 0 bytes")
+				end
 				result[i] = val
 				c = nextCur
 			end
@@ -468,13 +474,22 @@ function t.map(keySchema, valSchema)
 		unpack = function(b, c, inst_array)
 			local count = buffer.readu16(b, c)
 			c += 2
+			if count > buffer.len(b) - c then
+				error("t.map.unpack: declared count exceeds remaining buffer bytes")
+			end
 			local result = {}
 			for _ = 1, count do
+				local prevCur = c
 				local key, nextCur = keySchema.unpack(b, c, inst_array)
 				c = nextCur
 				local val, nextCur2 = valSchema.unpack(b, c, inst_array)
 				c = nextCur2
-				result[key] = val
+				if c <= prevCur then
+					error("t.map.unpack: entry consumed 0 bytes")
+				end
+				if key ~= nil then
+					result[key] = val
+				end
 			end
 			return result, c
 		end,
@@ -494,7 +509,7 @@ local MAX_FREE_IDS = 256
 local PlayerRegistry = {
 	_idToPlayer = {},
 	_freeIds = {},
-	_nextId = 0
+	_nextId = 1 -- reserve 0 for unreplicated/unknown player sentinel
 }
 
 local Players = game:GetService("Players")

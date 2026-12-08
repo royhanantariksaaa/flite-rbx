@@ -108,8 +108,9 @@ function FrameworkBootstrap.attachClientListeners(services: any, frameworkComm: 
 		end
 
 		local proxy = services[serviceName]
-		if proxy and proxy[signalName] and type(proxy[signalName]._dispatch) == "function" then
-			proxy[signalName]:_dispatch(...)
+		local sigObj = if proxy then rawget(proxy, signalName) else nil
+		if type(sigObj) == "table" and type(sigObj._dispatch) == "function" then
+			sigObj:_dispatch(...)
 		end
 	end
 

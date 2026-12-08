@@ -55,6 +55,7 @@ function RequestContext:isTimedOut(): boolean
 end
 
 function RequestContext:isCanceled(): boolean
+	if self._canceled then return true end
 	if self:isTimedOut() then return true end
 	if type(self._tokenId) ~= "string" or #self._tokenId == 0 then return false end
 	local bucket = self._cancelledRequests[self.player]
@@ -62,6 +63,12 @@ function RequestContext:isCanceled(): boolean
 end
 
 function RequestContext:assertActive(): (boolean, any?)
+	if self._canceled then
+		return false, FrameworkError.new(
+			FrameworkError.Codes.Canceled,
+			`Request canceled in {self.scope}.{self.method}`
+		)
+	end
 	if self.timeoutMs ~= nil and ((os.clock() - self._startedAt) * 1000) >= self.timeoutMs then
 		return false, FrameworkError.new(
 			FrameworkError.Codes.Timeout,
@@ -73,6 +80,7 @@ function RequestContext:assertActive(): (boolean, any?)
 		local bucket = self._cancelledRequests[self.player]
 		if bucket and bucket[tokenId] == true then
 			bucket[tokenId] = nil
+			self._canceled = true
 			local counts = self._cancelledCounts
 			if counts then
 				local c = counts[self.player]
@@ -152,7 +160,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local cancelledRequestsByPlayer: { [Player]: { [string]: boolean } } = {}
 	local cancelledCountsByPlayer: { [Player]: number } = {}
 	local stateSyncWindowByPlayer: { [Player]: { windowStart: number, count: number } } = {}
-	local MAX_STATE_SYNC_PER_SEC = 40
+	local MAX_STATE_SYNC_PER_SEC = 120
 	local playerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
 		cancelledRequestsByPlayer[player] = nil
 		cancelledCountsByPlayer[player] = nil

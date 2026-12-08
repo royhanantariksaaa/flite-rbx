@@ -31,6 +31,7 @@ function ComputedState.new(
 	computeFn: (...any) -> any,
 	options: { replicate: boolean? }?
 )
+	PlayerSlotRegistry.ensureInitialized()
 	local self = setmetatable({}, ComputedState)
 
 	self.isState = true
@@ -86,12 +87,14 @@ function ComputedState:_recalculate(changedKey: any)
 		table.clear(self._cache)
 	else
 		local cacheKey = changedKey
-		local prev = self._cache[cacheKey]
+		local rawPrev = self._cache[cacheKey]
+		local hasPrev = rawPrev ~= nil
+		local prevVal = if rawPrev == UNSET then nil else rawPrev
 		local current = self:_resolveGenerator(changedKey)
-		if prev ~= UNSET and prev == current then
+		if hasPrev and prevVal == current then
 			return
 		end
-		self._cache[cacheKey] = current
+		self._cache[cacheKey] = if current == nil then UNSET else current
 		if self._dispatcher then
 			if PLAYER_SLOTS[changedKey] ~= nil or (typeof(changedKey) == "Instance" and changedKey:IsA("Player")) then
 				self._dispatcher:fireClient(changedKey, current)
@@ -100,7 +103,7 @@ function ComputedState:_recalculate(changedKey: any)
 			end
 		end
 		if self._localSignal ~= nil then
-			self._localSignal:fire(current, prev, changedKey)
+			self._localSignal:fire(current, prevVal, changedKey)
 		end
 		return
 	end

@@ -114,10 +114,8 @@ function FrameworkServer.createDomain(name: string, setupFn: (domain: any) -> ()
 	end, setupFn)
 
 	local proxy = ServerDomainProxy.new(domainDef, function(serviceName)
-		assert(services[serviceName], `[Framework] Service "{serviceName}" not found`)
 		return services[serviceName]
 	end, function(domainName)
-		assert(domains[domainName], `[Framework] Domain "{domainName}" not found`)
 		return domains[domainName]
 	end)
 
@@ -244,7 +242,9 @@ function FrameworkServer.start(services: any, domains: any, options: StartOption
 			end)
 		end
 
-		completed.Event:Wait()
+		if remaining > 0 then
+			completed.Event:Wait()
+		end
 		completed:Destroy()
 
 		if firstError ~= nil then

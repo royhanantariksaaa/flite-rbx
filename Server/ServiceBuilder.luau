@@ -7,6 +7,7 @@
 	Builds framework services from composable registration APIs.
 ]=]
 
+local Players = game:GetService("Players")
 local DependencyProxy = require(script.Parent.Parent.Shared.DependencyProxy)
 local PersistentBridge = require(script.Parent.PersistentBridge)
 local StateRegistration = require(script.Parent.ServiceBuilderModules.StateRegistration)
@@ -216,7 +217,7 @@ function ServiceBuilder.build(
 		local removeConn = Players.PlayerRemoving:Connect(function(plr)
 			calls[plr.UserId] = nil
 		end)
-		addCleanup(function()
+		table.insert(service._cleanupCallbacks, function()
 			removeConn:Disconnect()
 			table.clear(calls)
 		end)

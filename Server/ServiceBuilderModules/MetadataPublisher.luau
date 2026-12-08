@@ -111,10 +111,13 @@ function MetadataPublisher.publish(serviceFolder: Folder, states: any, signals: 
 		table.sort(manifest.methods)
 
 		for methodName, config in pairs(exposedMethods) do
-			if type(config) == "table" and type(config.args) == "table" and #config.args > 0 then
+			local rawArgs = if type(config) == "table"
+				then (if type(config.args) == "table" then config.args elseif type(config.contract) == "table" and type(config.contract.args) == "table" then config.contract.args else nil)
+				else nil
+			if rawArgs ~= nil and #rawArgs > 0 then
 				local schemasFound = {}
 				local isComplete = true
-				for i, schema in ipairs(config.args) do
+				for i, schema in ipairs(rawArgs) do
 					local def = t.dump(schema)
 					if def then
 						schemasFound[i] = def
@@ -130,10 +133,13 @@ function MetadataPublisher.publish(serviceFolder: Folder, states: any, signals: 
 		end
 
 		for methodName, config in pairs(exposedMethods) do
-			if type(config) == "table" and type(config.returns) == "table" and #config.returns > 0 then
+			local rawReturns = if type(config) == "table"
+				then (if type(config.returns) == "table" then config.returns elseif type(config.contract) == "table" and type(config.contract.returns) == "table" then config.contract.returns else nil)
+				else nil
+			if rawReturns ~= nil and #rawReturns > 0 then
 				local schemasFound = {}
 				local isComplete = true
-				for i, schema in ipairs(config.returns) do
+				for i, schema in ipairs(rawReturns) do
 					local def = t.dump(schema)
 					if def then
 						schemasFound[i] = def

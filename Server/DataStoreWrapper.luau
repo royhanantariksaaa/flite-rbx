@@ -263,9 +263,22 @@ function DataStoreWrapper.createStore(opts: {
 		local done = Instance.new("BindableEvent")
 		for _, key in keys do
 			task.spawn(function()
-				local ok, err = pcall(DataStoreWrapper.stopSession, store, key)
-				if not ok then
-					warn(`[DataStoreWrapper] BindToClose stopSession failed for "{key}": {err}`)
+				local sess = store._sessions[key]
+				if sess and sess.closing then
+					-- Wait for an already-started stopSession flush to finish before shutdown returns
+					while sess.flushing do
+						local ev = sess.flushEvent
+						if not ev then
+							ev = Instance.new("BindableEvent")
+							sess.flushEvent = ev
+						end
+						ev.Event:Wait()
+					end
+				else
+					local ok, err = pcall(DataStoreWrapper.stopSession, store, key)
+					if not ok then
+						warn(`[DataStoreWrapper] BindToClose stopSession failed for "{key}": {err}`)
+					end
 				end
 				remaining -= 1
 				if remaining <= 0 then
@@ -300,10 +313,38 @@ end
 	@return { [string]: any }
 ]=]
 function DataStoreWrapper.startSession(store: Store, key: string): { [string]: any }
+	-- Wait if a previous session for the same key is currently closing (rapid rejoin)
 	local existing = store._sessions[key]
-	if existing and not existing.closing then
+	while existing and existing.closing do
+		if existing.flushing then
+			local ev = existing.flushEvent
+			if not ev then
+				ev = Instance.new("BindableEvent")
+				existing.flushEvent = ev
+			end
+			ev.Event:Wait()
+		else
+			task.wait(0.03)
+		end
+		existing = store._sessions[key]
+	end
+	if existing then
 		return existing.data
 	end
+
+	-- Serialize concurrent startSession calls for the same key
+	local starting = (store :: any)._starting
+	if starting == nil then
+		starting = {}
+		(store :: any)._starting = starting
+	end
+	while starting[key] do
+		task.wait(0.03)
+		if store._sessions[key] and not store._sessions[key].closing then
+			return store._sessions[key].data
+		end
+	end
+	starting[key] = true
 
 	local session: any = {
 		data = nil,
@@ -377,7 +418,15 @@ function DataStoreWrapper.startSession(store: Store, key: string): { [string]: a
 		)
 	elseif record ~= nil then
 		local version = if type(record) == "table" then (record._version or 0) else 0
-		local rawPayload = if type(record) == "table" and record.data ~= nil then record.data else record
+		local rawPayload: any
+		if type(record) == "table" and record.data ~= nil then
+			rawPayload = record.data
+		elseif type(record) == "table" then
+			rawPayload = deepClone(record)
+			rawPayload._lock = nil
+		else
+			rawPayload = record
+		end
 		local migrated = migrateData(store.Schema, rawPayload, version)
 		if migrated ~= nil then
 			session.data = migrated
@@ -394,6 +443,7 @@ function DataStoreWrapper.startSession(store: Store, key: string): { [string]: a
 
 	session.originalData = deepClone(session.data)
 	store._sessions[key] = session
+	starting[key] = nil
 
 	return session.data
 end
@@ -497,6 +547,11 @@ function DataStoreWrapper.flush(store: Store, key: string, releaseLock: boolean?
 			session.flushEvent = ev
 		end
 		ev.Event:Wait()
+	end
+
+	-- Re-check state after waking from flush wait so stale auto-flushes cannot overwrite or re-lock
+	if session.loadFailed or store._sessions[key] ~= session or (not releaseLock and session.closing) then
+		return false
 	end
 
 	if not session.dirty and not releaseLock then

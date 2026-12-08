@@ -27,8 +27,11 @@ function DependencyProxy.create(dependencyName: string, resolveFn: (string) -> a
 			local value = resolved[key]
 			if type(value) == "function" then
 				local target = resolved
-				local bound = function(_, ...)
-					return value(target, ...)
+				local bound = function(first, ...)
+					if first == proxy then
+						return value(target, ...)
+					end
+					return value(first, ...)
 				end
 				rawset(proxy, key, bound)
 				return bound

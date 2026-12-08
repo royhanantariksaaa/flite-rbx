@@ -209,7 +209,9 @@ end
 	@return any
 ]=]
 function FrameworkClient.getDomain(name: string, domains: any, FrameworkComm: Folder, services: any)
-	if not domains[name] then
+	local existing = domains[name]
+	if not existing or existing._isClientDomainProxy ~= true then
+		local localSharedDef = if type(existing) == "table" and existing._exposedMethods then existing else nil
 		local domainFolder = FrameworkComm:FindFirstChild(name .. "_Domain") or FrameworkComm:WaitForChild(name .. "_Domain", 10)
 		if not domainFolder then
 			error(`[Framework] Domain "{name}" not found on server or taking too long to replicate.`)
@@ -231,10 +233,17 @@ function FrameworkClient.getDomain(name: string, domains: any, FrameworkComm: Fo
 		local encodedSchemas = domainFolder:GetAttribute("_methodSchemas")
 		if encodedSchemas then
 			local success, decoded = pcall(function() return HttpService:JSONDecode(encodedSchemas) end)
-			if success then
-				for methodName, _ in pairs(decoded) do
-					-- We only have a dummy fn on the client here, ClientDomainProxy intercepts logic execution natively.
-					domainDef._exposedMethods[methodName] = { fn = function() end }
+			if success and type(decoded) == "table" then
+				for methodName, typeDefs in pairs(decoded) do
+					local entry = domainDef._exposedMethods[methodName]
+					if not entry then
+						entry = { fn = function() end }
+						domainDef._exposedMethods[methodName] = entry
+					end
+					if type(entry.config) ~= "table" then
+						entry.config = {}
+					end
+					entry.config.args = typeDefs
 				end
 			end
 		end
@@ -284,7 +293,14 @@ function FrameworkClient.getDomain(name: string, domains: any, FrameworkComm: Fo
 			end
 		end
 
-		domains[name] = ClientDomainProxy.new(
+		-- Merge locally registered Flite.shared() definition if present
+		if localSharedDef then
+			for methodName, data in pairs(localSharedDef._exposedMethods) do
+				domainDef._exposedMethods[methodName] = data
+			end
+		end
+
+		local proxy = ClientDomainProxy.new(
 			name,
 			domainDef,
 			remotes.methodEvent :: RemoteFunction,
@@ -293,6 +309,8 @@ function FrameworkClient.getDomain(name: string, domains: any, FrameworkComm: Fo
 			function(serviceName) return services[serviceName] end,
 			function(depDomain) return FrameworkClient.getDomain(depDomain, domains, FrameworkComm, services) end
 		)
+		proxy._isClientDomainProxy = true
+		domains[name] = proxy
 	end
 	return domains[name]
 end
@@ -336,7 +354,9 @@ function FrameworkClient.start(controllers: any, options: StartOptions?)
 			end)
 		end
 
-		completed.Event:Wait()
+		if remaining > 0 then
+			completed.Event:Wait()
+		end
 		completed:Destroy()
 
 		if firstError ~= nil then
@@ -452,6 +472,9 @@ function FrameworkClient.start(controllers: any, options: StartOptions?)
 				if not ok then
 					warn(`[Framework] Controller onStop failed for {controller.Name}: {err}`)
 				end
+			end
+			if type(controller.scope) == "table" and type(controller.scope.Destroy) == "function" then
+				pcall(controller.scope.Destroy, controller.scope)
 			end
 		end
 
