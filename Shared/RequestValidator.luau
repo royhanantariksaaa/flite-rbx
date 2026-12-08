@@ -280,7 +280,7 @@ local function compileMiddlewareEntries(raw: any): { any }?
 			elseif item == "trace" then
 				entries[#entries + 1] = { kind = PRESET_TRACE }
 			else
-				local limitCount, limitWindow = string.match(item, "^rateLimit%(([%d%.]+),([%d%.]+)%)$")
+				local limitCount, limitWindow = string.match(item, "^rateLimit%(%s*([%d%.]+)%s*,%s*([%d%.]+)%s*%)$")
 				if limitCount and limitWindow then
 					local interval = tonumber(limitWindow)
 					local perCount = tonumber(limitCount)
