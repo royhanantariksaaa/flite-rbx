@@ -4,87 +4,104 @@
 	@module CancelToken
 	@within Flite
 
-	Cooperative cancellation token for async framework operations.
+	VM-optimized cooperative cancellation token:
+	- Array-only hot layout (`self[1..4]` GETTABLEN) + `id` field.
+	- Packed `0x` bitflags in `self[1]`:
+	    0x01 : FLAG_CANCELLED
+	    0x02 : FLAG_INLINE_LISTENER (single callback stored directly in self[3], 0 table alloc)
+	- Lazy listener array (0 eager `_listeners = {}` table allocation).
 ]=]
+
+local FLAG_CANCELLED = 0x01
+local FLAG_INLINE_LISTENER = 0x02
+
+local F_FLAGS = 1
+local F_REASON = 2
+local F_LISTENERS = 3
+
+local function NOOP() end
 
 local CancelToken = {}
 CancelToken.__index = CancelToken
 local nextTokenId = 0
 
---[=[
-	Create a new uncancelled token.
-
-	@return CancelToken -- token passed to cancellable operations
-]=]
 function CancelToken.new()
 	nextTokenId += 1
-	local self = setmetatable({}, CancelToken)
+	local self: any = table.create(3)
+	self[F_FLAGS] = 0
 	self.id = "ct_" .. tostring(nextTokenId)
-	self._cancelled = false
-	self._reason = nil
-	self._listeners = {}
-	return self
+	return setmetatable(self, CancelToken)
 end
 
---[=[
-	Check whether this token has been cancelled.
-
-	@return boolean -- true after `:cancel()` has been called
-]=]
 function CancelToken:isCancelled(): boolean
-	return self._cancelled
+	return bit32.btest(self[F_FLAGS], FLAG_CANCELLED)
 end
 
---[=[
-	Get the reason passed to `:cancel()`, if any.
-
-	@return any? -- cancellation reason
-]=]
 function CancelToken:getReason()
-	return self._reason
+	return self[F_REASON]
 end
 
---[=[
-	Register a callback to run when the token is cancelled. If the token is
-	already cancelled, the callback runs immediately.
-
-	@param callback (any?) -> () -- receives the cancellation reason
-	@return () -> () -- unsubscribe function
-]=]
 function CancelToken:onCancel(callback: (any?) -> ())
-	if self._cancelled then
-		callback(self._reason)
-		return function() end
+	local flags = self[F_FLAGS]
+	if bit32.btest(flags, FLAG_CANCELLED) then
+		callback(self[F_REASON])
+		return NOOP
 	end
 
-	table.insert(self._listeners, callback)
-	local index = #self._listeners
-	return function()
-		if self._listeners[index] == callback then
-			self._listeners[index] = false
+	local listeners = self[F_LISTENERS]
+	if listeners == nil then
+		self[F_FLAGS] = bit32.bor(flags, FLAG_INLINE_LISTENER)
+		self[F_LISTENERS] = callback
+		return function()
+			if bit32.btest(self[F_FLAGS], FLAG_INLINE_LISTENER) and self[F_LISTENERS] == callback then
+				self[F_FLAGS] = bit32.band(self[F_FLAGS], bit32.bnot(FLAG_INLINE_LISTENER))
+				self[F_LISTENERS] = nil
+			end
+		end
+	elseif bit32.btest(flags, FLAG_INLINE_LISTENER) then
+		local list = { listeners, callback }
+		self[F_FLAGS] = bit32.band(flags, bit32.bnot(FLAG_INLINE_LISTENER))
+		self[F_LISTENERS] = list
+		return function()
+			if list[2] == callback then
+				list[2] = false
+			end
+		end
+	else
+		local idx = #listeners + 1
+		listeners[idx] = callback
+		return function()
+			if listeners[idx] == callback then
+				listeners[idx] = false
+			end
 		end
 	end
 end
 
---[=[
-	Cancel the token and notify all listeners once.
-
-	@param reason any? -- optional cancellation reason
-]=]
 function CancelToken:cancel(reason: any?)
-	if self._cancelled then
+	local flags = self[F_FLAGS]
+	if bit32.btest(flags, FLAG_CANCELLED) then
 		return
 	end
 
-	self._cancelled = true
-	self._reason = reason
+	self[F_FLAGS] = bit32.bor(flags, FLAG_CANCELLED)
+	self[F_REASON] = reason
 
-	for _, listener in ipairs(self._listeners) do
-		if type(listener) == "function" then
-			listener(reason)
+	local listeners = self[F_LISTENERS]
+	self[F_LISTENERS] = nil
+	if listeners ~= nil then
+		if bit32.btest(flags, FLAG_INLINE_LISTENER) then
+			listeners(reason)
+		else
+			for i = 1, #listeners do
+				local fn = listeners[i]
+				if type(fn) == "function" then
+					fn(reason)
+				end
+			end
+			table.clear(listeners)
 		end
 	end
-	table.clear(self._listeners)
 end
 
 return CancelToken

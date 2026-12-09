@@ -623,6 +623,34 @@ end
 --[=[
 	Validates method return values against configured compiled return schemas.
 ]=]
+-- Zero-copy packed return validation (avoids re-packing results from NetworkDispatcher)
+function RequestValidator.validateReturnsPacked(
+	serviceName: string,
+	entryName: string,
+	config: any,
+	results: any,
+	startIndex: number
+): boolean
+	local plan = getPlan(config)
+	local validateReturns = plan[P_VALID_RETURNS]
+	if validateReturns == nil then
+		return true
+	end
+
+	local count = results.n - startIndex + 1
+	local view = table.create(count)
+	for i = 1, count do
+		view[i] = results[startIndex + i - 1]
+	end
+	view.n = count
+	local ok, err = validateReturns(view)
+	if not ok then
+		warn(`[Framework] Return validation failed: {serviceName}.{entryName} {err}`)
+		return false
+	end
+	return true
+end
+
 function RequestValidator.validateReturns(serviceName: string, entryName: string, config: any, ...: any): boolean
 	local plan = getPlan(config)
 	local validateReturns = plan[P_VALID_RETURNS]

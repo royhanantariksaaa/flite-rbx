@@ -33,6 +33,8 @@ local EMPTY_INST: { Instance } = table.freeze({}) :: any
 local EMPTY_CONFIG = {}
 
 local _signalEvent: RemoteEvent?
+local _cancelledRequestsRef: { [Player]: { [string]: boolean } }? = nil
+local _cancelledCountsRef: { [Player]: number }? = nil
 
 local DISPATCH_META_CACHE: { [any]: any } = setmetatable({} :: any, { __mode = "k" })
 local SIGNAL_CONFIG_CACHE: { [any]: any } = setmetatable({} :: any, { __mode = "k" })
@@ -58,7 +60,7 @@ function RequestContext:isCanceled(): boolean
 	if self._canceled then return true end
 	if self:isTimedOut() then return true end
 	if type(self._tokenId) ~= "string" or #self._tokenId == 0 then return false end
-	local bucket = self._cancelledRequests[self.player]
+	local bucket = _cancelledRequestsRef and _cancelledRequestsRef[self.player]
 	return bucket and bucket[self._tokenId] == true or false
 end
 
@@ -77,15 +79,14 @@ function RequestContext:assertActive(): (boolean, any?)
 	end
 	local tokenId = self._tokenId
 	if type(tokenId) == "string" and #tokenId > 0 then
-		local bucket = self._cancelledRequests[self.player]
+		local bucket = _cancelledRequestsRef and _cancelledRequestsRef[self.player]
 		if bucket and bucket[tokenId] == true then
 			bucket[tokenId] = nil
 			self._canceled = true
-			local counts = self._cancelledCounts
-			if counts then
-				local c = counts[self.player]
+			if _cancelledCountsRef then
+				local c = _cancelledCountsRef[self.player]
 				if c and c > 0 then
-					counts[self.player] = c - 1
+					_cancelledCountsRef[self.player] = c - 1
 				end
 			end
 			return false, FrameworkError.new(
@@ -159,6 +160,8 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 	local methodEvent: RemoteFunction = FrameworkComm:FindFirstChild("MethodEvent") :: RemoteFunction
 	local cancelledRequestsByPlayer: { [Player]: { [string]: boolean } } = {}
 	local cancelledCountsByPlayer: { [Player]: number } = {}
+	_cancelledRequestsRef = cancelledRequestsByPlayer
+	_cancelledCountsRef = cancelledCountsByPlayer
 	local stateSyncWindowByPlayer: { [Player]: { windowStart: number, count: number } } = {}
 	local MAX_STATE_SYNC_PER_SEC = 120
 	local playerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
@@ -261,8 +264,6 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 			timeoutMs = timeoutMs,
 			_startedAt = os.clock(),
 			_tokenId = tokenId,
-			_cancelledRequests = cancelledRequestsByPlayer,
-			_cancelledCounts = cancelledCountsByPlayer,
 		}, RequestContext)
 
 		local activeOk, activeErr = requestContext:assertActive()
@@ -299,7 +300,7 @@ function NetworkDispatcher.initialize(services: any, domains: any, FrameworkComm
 		end
 
 		if dispatchMeta[3] then
-			if not RequestValidator.validateReturns(unitName, methodName, config, table.unpack(results, 2, results.n)) then
+			if not RequestValidator.validateReturnsPacked(unitName, methodName, config, results, 2) then
 				return nil, FrameworkError.new(
 					FrameworkError.Codes.ValidationError,
 					`invalid return payload from {unitName}.{methodName}`
